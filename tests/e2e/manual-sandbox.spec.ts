@@ -2,6 +2,80 @@ import { expect, test } from "@playwright/test";
 
 const consoleUrl = "http://127.0.0.1:4682/fixture/manual";
 
+test("a Singapore sandbox buyer sees PayNow processing, settlement and expiry", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    process.env.RIWAY_MANUAL_SANDBOX !== "1" ||
+      testInfo.project.name !== "chromium",
+    "Requires the disposable manual sandbox.",
+  );
+  await page.goto(consoleUrl);
+  await page
+    .getByRole("button", { name: "SG sandbox buyer", exact: true })
+    .click();
+  await page.goto(consoleUrl);
+  const action = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  const status = page.getByRole("status");
+  async function create() {
+    await page.getByLabel("Accept synthetic Singapore Terms of Sale").check();
+    await action("Create synthetic PayNow order");
+    await expect(status).toContainText("Created synthetic PayNow order");
+    const id = (await status.innerText()).match(/[a-f0-9-]{36}/)?.[0];
+    expect(id).toBeTruthy();
+    await page.getByLabel("PayNow order").selectOption(id!);
+    return id;
+  }
+  const paid = await create();
+  await action("Simulate unpaid PayNow return");
+  await expect(status).toContainText("processing.");
+  await page.goto(`/account/orders/${paid}?payment=return`);
+  await expect(
+    page
+      .getByRole("main")
+      .getByText("Test payment · Stripe · PayNow: processing", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Payment: pending", { exact: false }).first(),
+  ).toBeVisible();
+  await page.goto(consoleUrl);
+  await page.getByLabel("PayNow order").selectOption(paid!);
+  await action("Simulate confirmed PayNow payment");
+  await expect(status).toContainText("paid.");
+  await page.getByLabel("PayNow order").selectOption(paid!);
+  await action("Simulate confirmed PayNow payment");
+  await expect(status).toContainText("duplicate.");
+  await page.goto(`/account/orders/${paid}`);
+  await expect(
+    page
+      .getByRole("main")
+      .getByText("Test payment · Stripe · PayNow: paid", { exact: true }),
+  ).toBeVisible();
+  await page.goto(consoleUrl);
+  const expired = await create();
+  await action("Simulate PayNow expiry");
+  await expect(status).toContainText("expired.");
+  await page.goto(`/account/orders/${expired}`);
+  await expect(
+    page
+      .getByRole("main")
+      .getByText("Test payment · Stripe · PayNow: expired", { exact: true }),
+  ).toBeVisible();
+  await page.goto(consoleUrl);
+  await action("SG staff with MFA");
+  await page.goto("/admin/payments");
+  await expect(
+    page.getByRole("row").filter({ hasText: paid!.slice(0, 8).toUpperCase() }),
+  ).toContainText("PayNow");
+  await page.goto(consoleUrl);
+  await action("PH reviewer with MFA");
+  await page.goto("/admin/payments");
+  await expect(
+    page.getByRole("row").filter({ hasText: paid!.slice(0, 8).toUpperCase() }),
+  ).toHaveCount(0);
+});
+
 test("staff reconcile RIWAY acceptance after an ambiguous compensation delivery", async ({
   page,
 }, testInfo) => {

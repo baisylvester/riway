@@ -55,11 +55,12 @@ const session = {
 };
 function clients(data = attempt) {
   const rpc = vi.fn(async (name: string) => ({
-    data: name === "prepare_stripe_checkout" ? data : "paid",
+    data: name === "prepare_hosted_stripe_checkout" ? data : "paid",
     error: null as unknown,
   }));
   const create = vi.fn(async () => session),
-    retrieve = vi.fn(async () => session);
+    retrieve = vi.fn(async () => session),
+    paymentIntent = vi.fn();
   const sdk = new Stripe(env.STRIPE_SECRET_KEY, {
     httpClient: Stripe.createFetchHttpClient(),
   });
@@ -68,6 +69,7 @@ function clients(data = attempt) {
     database: { rpc },
     stripe: {
       checkout: { sessions: { create, retrieve } },
+      paymentIntents: { retrieve: paymentIntent },
       webhooks: sdk.webhooks,
     },
   };
@@ -75,6 +77,7 @@ function clients(data = attempt) {
     rpc,
     create,
     retrieve,
+    paymentIntent,
     value: value as unknown as ReturnType<typeof paymentClients>,
   };
 }
@@ -169,7 +172,7 @@ describe("Stripe configuration and checkout", () => {
     const c = clients();
     let binds = 0;
     c.rpc.mockImplementation(async (name) => ({
-      data: name === "prepare_stripe_checkout" ? attempt : "paid",
+      data: name === "prepare_hosted_stripe_checkout" ? attempt : "paid",
       error: name === "bind_stripe_checkout" && binds++ === 0 ? {} : null,
     }));
     await expect(
@@ -185,12 +188,14 @@ describe("Stripe configuration and checkout", () => {
       { idempotencyKey: `riway-checkout-${attempt.id}` },
     ]);
     expect(c.rpc.mock.calls[0]).toEqual([
-      "prepare_stripe_checkout",
+      "prepare_hosted_stripe_checkout",
       {
         p_order: attempt.orderId,
         p_user: "owner",
         p_live: false,
         p_origin: env.NEXT_PUBLIC_SITE_URL,
+        p_method: null,
+        p_paynow_configuration: null,
       },
     ]);
   });
@@ -238,6 +243,142 @@ describe("Stripe configuration and checkout", () => {
     await expect(
       startStripeCheckout(attempt.orderId, "owner", c.value),
     ).rejects.toThrow(/match/);
+    expect(c.rpc).toHaveBeenCalledTimes(1);
+  });
+});
+describe("Singapore Stripe PayNow test Checkout", () => {
+  const payNowConfiguration = "pmc_PayNowSandbox";
+  const payNowAttempt: StripeAttempt = {
+    ...attempt,
+    currency: "sgd",
+    payNowConfiguration,
+  };
+  const payNowSession = {
+    ...session,
+    currency: "sgd",
+    payment_method_types: ["paynow"],
+    payment_method_configuration_details: { id: payNowConfiguration },
+    metadata: { ...session.metadata, riway_method: "paynow" },
+  };
+  const intent = {
+    id: session.payment_intent,
+    livemode: false,
+    currency: "sgd",
+    amount_received: attempt.amount,
+    status: "succeeded",
+    metadata: payNowSession.metadata,
+    payment_method: { type: "paynow" },
+  };
+  it("opts in only with a valid test configuration and preserves legacy create parameters", () => {
+    const configured = {
+      ...env,
+      STRIPE_PAYNOW_TEST_CONFIGURATION: payNowConfiguration,
+    };
+    expect(stripeReadiness(configured)).toMatchObject({ payNow: true });
+    expect(
+      stripeReadiness({
+        ...configured,
+        STRIPE_PAYNOW_TEST_CONFIGURATION: "acct_bad",
+      }),
+    ).toMatchObject({ payNow: false });
+    expect(
+      stripeConfiguration({
+        ...configured,
+        STRIPE_MODE: "live",
+        STRIPE_SECRET_KEY: "sk_live_qa",
+      }).payNowConfiguration,
+    ).toBeNull();
+    expect(checkoutParameters(attempt)).not.toHaveProperty(
+      "excluded_payment_method_types",
+    );
+    expect(
+      checkoutParameters({ ...attempt, excludePayNow: true }),
+    ).toHaveProperty("excluded_payment_method_types", ["paynow"]);
+    expect(checkoutParameters(payNowAttempt)).toMatchObject({
+      allowed_payment_method_types: ["paynow"],
+      payment_method_configuration: payNowConfiguration,
+      payment_intent_data: { metadata: payNowSession.metadata },
+    });
+    expect(checkoutParameters(payNowAttempt)).not.toHaveProperty(
+      "payment_method_options",
+    );
+    expect(() =>
+      checkoutParameters({ ...payNowAttempt, livemode: true }),
+    ).toThrow(/test order/);
+  });
+  it("replays the saved PayNow parameters even after rotating the sandbox configuration", async () => {
+    const c = clients(payNowAttempt);
+    c.value.config.payNowConfiguration = "pmc_Rotated";
+    c.create.mockResolvedValue(payNowSession);
+    await expect(
+      startStripeCheckout(attempt.orderId, "owner", c.value),
+    ).resolves.toMatchObject({ state: "open" });
+    expect(c.create).toHaveBeenCalledWith(checkoutParameters(payNowAttempt), {
+      idempotencyKey: `riway-checkout-${attempt.id}`,
+    });
+    c.create.mockClear();
+    c.value.config.payNowConfiguration = null;
+    await expect(
+      startStripeCheckout(attempt.orderId, "owner", c.value),
+    ).rejects.toThrow(/disabled/);
+    expect(c.create).not.toHaveBeenCalled();
+  });
+  it("ignores an unpaid return and requires the same succeeded PayNow intent before dispatching settlement", async () => {
+    const c = clients();
+    c.retrieve.mockResolvedValueOnce({
+      ...payNowSession,
+      payment_status: "unpaid",
+    });
+    await reconcileStripeSession(session.id, "evt_unpaid", false, c.value);
+    expect(c.paymentIntent).not.toHaveBeenCalled();
+    expect(c.rpc).toHaveBeenLastCalledWith(
+      "apply_stripe_paynow_checkout_event",
+      expect.objectContaining({
+        p_payment: "unpaid",
+        p_verified_method: null,
+        p_configuration: payNowConfiguration,
+      }),
+    );
+    c.retrieve.mockResolvedValue(payNowSession);
+    c.paymentIntent.mockResolvedValueOnce({
+      ...intent,
+      payment_method: { type: "card" },
+    });
+    await expect(
+      reconcileStripeSession(session.id, "evt_wrong", false, c.value),
+    ).rejects.toThrow(/verified/);
+    expect(c.rpc).toHaveBeenCalledTimes(1);
+    c.paymentIntent.mockResolvedValueOnce(intent);
+    await expect(
+      reconcileStripeSession(session.id, "evt_paid", false, c.value),
+    ).resolves.toBe("paid");
+    expect(c.paymentIntent).toHaveBeenLastCalledWith(session.payment_intent, {
+      expand: ["payment_method"],
+    });
+    expect(c.rpc).toHaveBeenLastCalledWith(
+      "apply_stripe_paynow_checkout_event",
+      expect.objectContaining({
+        p_payment: "paid",
+        p_verified_method: "paynow",
+        p_configuration: payNowConfiguration,
+      }),
+    );
+  });
+  it("rejects a provider session which includes a second method", async () => {
+    const c = clients(payNowAttempt);
+    c.value.config.payNowConfiguration = payNowConfiguration;
+    const wrong = {
+      ...payNowSession,
+      payment_method_types: ["paynow", "card"],
+    };
+    c.create.mockResolvedValue(wrong);
+    c.retrieve.mockResolvedValue(wrong);
+    await expect(
+      startStripeCheckout(attempt.orderId, "owner", c.value),
+    ).rejects.toThrow(/method/);
+    await expect(
+      reconcileStripeSession(session.id, "evt_wrong", false, c.value),
+    ).rejects.toThrow(/method/);
     expect(c.rpc).toHaveBeenCalledTimes(1);
   });
 });

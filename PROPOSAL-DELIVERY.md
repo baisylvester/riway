@@ -1,5 +1,11 @@
 # RIWAY proposal implementation evidence
 
+## Commerce integration — 30 November 2026
+
+Singapore PayNow is available to approved SGD orders through a dedicated Stripe test configuration. Checkout persists the selected method before opening a provider session. Settlement checks Stripe's canonical session and succeeded PayNow intent. The buyer order and market-scoped staff payment table identify PayNow test attempts. Credit-note publication now enforces the original issuer's tax and net limits across cumulative settled refunds, including when notes refer to different original documents for the same sale.
+
+Local checks passed 736 unit tests, the TypeScript check, a production Webpack build, 61 PostgreSQL migrations, 35 rollback suites and eight manual browser scenarios. Those scenarios use synthetic settlement evidence. Hosted PayNow QR payment, webhook and refund acceptance require an eligible Singapore Stripe test configuration. See [manual Singapore PayNow testing](MANUAL-SANDBOX.md#singapore-paynow) and [Stripe configuration](STRIPE.md#singapore-paynow-test-checkout).
+
 ## Proposal gap implementation — 30 November 2026
 
 The current review branch is `feat/riway-proposal-gaps-20261130`, based on GitHub `main` at `6f3527023c767db1352e126eed3e1a240b351103`. The [gap assessment](PROPOSAL-GAPS.md) records the baseline, new implementation and outstanding approvals. This increment adds candidate transaction translations, approval-gated legacy redirects, privacy reminder restrictions, private billing documents, RIWAY refund evidence, Stripe sandbox renewals and event tickets, staging separation, market-scoped monitoring and encrypted backup and restore.

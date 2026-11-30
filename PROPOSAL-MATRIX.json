@@ -423,11 +423,11 @@
     "id": "P08",
     "proposal_section": "5.4",
     "requirement": "SG PayNow",
-    "implementation_evidence": "XENDIT.md SG has no documented channels",
-    "remaining_work_dependencies": "Selected merchant-supported provider and implementation",
-    "acceptance_criteria": "PayNow sandbox success/timeout/refund/webhook evidence",
-    "status": "blocked",
-    "gap_category": "provider/code"
+    "implementation_evidence": "Singapore-only Stripe PayNow test Checkout, frozen payment-method routing, verified settlement and local buyer/staff simulation.",
+    "remaining_work_dependencies": "Eligible Singapore merchant configuration and hosted Stripe sandbox success, expiry, webhook and refund acceptance.",
+    "acceptance_criteria": "SGD-only QR success, unpaid return, expiry, repeat delivery and full or partial provider refund",
+    "status": "partial",
+    "gap_category": "provider/acceptance"
   },
   {
     "id": "P09",
@@ -473,7 +473,7 @@
     "id": "P13",
     "proposal_section": "5.6",
     "requirement": "Paid cancellation, full/partial refunds, returns, stock and credit notes",
-    "implementation_evidence": "Provider-aware return and refund ledger, bounded allocations, verification, receipts and adjusted reports. Approved credit-note upload links the verified refund to the original issued document.",
+    "implementation_evidence": "Provider-aware return and refund ledger, bounded allocations, verification, receipts and adjusted reports. Approved credit-note upload links the verified refund to the original issued document. Cumulative tax and net credits are bounded by the original document.",
     "remaining_work_dependencies": "Approved terms and real provider settlement acceptance, market-approved legal issuance/numbering and authoritative RIWAY adjustment contract.",
     "acceptance_criteria": "Idempotent actual gateway refund; stock disposition; credit note",
     "status": "partial",

@@ -38,7 +38,10 @@ export const addressSchema = z.object({
   country: marketSchema,
 });
 export const paymentSelectionSchema = z.discriminatedUnion("gateway", [
-  z.object({ gateway: z.literal("stripe") }),
+  z.object({
+    gateway: z.literal("stripe"),
+    method: z.literal("paynow").optional(),
+  }),
   z.object({
     gateway: z.literal("xendit"),
     channel: z.string().regex(/^[A-Z0-9_]{2,40}$/),

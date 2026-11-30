@@ -26,6 +26,7 @@ export default async function CheckoutPage() {
     .order("name");
   const centres = centreSchema.array().safeParse(centresResult.data);
   const readiness = xenditReadiness();
+  const stripe = stripeReadiness();
   let channels: ReturnType<typeof eligibleChannels> = [];
   if (readiness.enabled) {
     // Only channels a RIWAY admin enabled for this market (after confirming
@@ -55,7 +56,10 @@ export default async function CheckoutPage() {
       <Checkout
         market={market}
         centres={centres.success ? centres.data : []}
-        payment={stripeReadiness()}
+        payment={{
+          ...stripe,
+          payNow: market === "SG" && stripe.payNow === true,
+        }}
         xendit={{
           enabled: readiness.enabled && channels.length > 0,
           message: readiness.message,

@@ -7,6 +7,7 @@ import {
 } from "@/lib/xendit-channels";
 import type { PaymentSelection } from "@/lib/domain";
 import type { UiKey } from "@/lib/ui-dictionaries";
+import { payNowAmountEligible } from "@/lib/paynow";
 import { useUi } from "./locale-provider";
 
 export type Gateway = "stripe" | "xendit";
@@ -34,6 +35,7 @@ export function PaymentMethodPicker({
   value,
   onChange,
   disabled,
+  payNow = false,
 }: {
   gateways: Gateway[];
   channels: XenditChannel[];
@@ -49,6 +51,7 @@ export function PaymentMethodPicker({
     channel: string | null;
   }) => void;
   disabled?: boolean;
+  payNow?: boolean;
 }) {
   const t = useUi();
   const usable = channels.filter((c) => amountEligible(c, totalMinor));
@@ -77,10 +80,48 @@ export function PaymentMethodPicker({
                 }
               />
               <span>
-                {t(g === "stripe" ? "paymentStripe" : "paymentXendit")}
+                {g === "stripe" && payNow
+                  ? "Stripe"
+                  : t(g === "stripe" ? "paymentStripe" : "paymentXendit")}
               </span>
             </label>
           ))}
+        </div>
+      )}
+      {value.gateway === "stripe" && payNow && (
+        <div
+          role="radiogroup"
+          aria-label={t("paymentMethod")}
+          className="stack"
+        >
+          <label className="checkbox">
+            <input
+              type="radio"
+              name="stripeMethod"
+              value="standard"
+              checked={value.channel !== "paynow"}
+              onChange={() =>
+                onChange({ gateway: "stripe", group: null, channel: null })
+              }
+            />
+            <span>{t("paymentStripe")}</span>
+          </label>
+          <label className="checkbox">
+            <input
+              type="radio"
+              name="stripeMethod"
+              value="paynow"
+              disabled={!payNowAmountEligible(totalMinor)}
+              checked={value.channel === "paynow"}
+              onChange={() =>
+                onChange({ gateway: "stripe", group: null, channel: "paynow" })
+              }
+            />
+            <span>PayNow</span>
+          </label>
+          {value.channel === "paynow" && (
+            <p className="small muted">{t("paymentQrInstructions")}</p>
+          )}
         </div>
       )}
       {value.gateway === "xendit" &&
@@ -172,7 +213,10 @@ export function selectionPayload(value: {
   gateway: Gateway;
   channel: string | null;
 }): PaymentSelection | null {
-  if (value.gateway === "stripe") return { gateway: "stripe" };
+  if (value.gateway === "stripe")
+    return value.channel === "paynow"
+      ? { gateway: "stripe", method: "paynow" }
+      : { gateway: "stripe" };
   return value.channel ? { gateway: "xendit", channel: value.channel } : null;
 }
 

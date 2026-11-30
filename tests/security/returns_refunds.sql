@@ -184,7 +184,7 @@ declare
  finance uuid:=current_setting('refund.admin')::uuid;
  other uuid:=current_setting('refund.other')::uuid;
  refund uuid:=current_setting('refund.first')::uuid;
- invoice uuid; credit uuid; documents jsonb; exported jsonb;
+ invoice uuid; credit uuid; receipt uuid; documents jsonb; exported jsonb;
  pdf bytea:=convert_to(E'%PDF-1.4\nSynthetic rollback fixture\n%%EOF\n','UTF8');
 begin
  if has_table_privilege('authenticated','private.order_billing_documents','select') or
@@ -228,6 +228,19 @@ begin
   raise exception 'FAIL: credit note amount exceeded the settled refund';
  exception when invalid_parameter_value then null; end;
  credit:=public.record_order_billing_document(o,'credit_note',refund,invoice,'Synthetic finance','CN-1',current_date,40,4,false,'QA-CREDIT',encode(pdf,'base64'));
+ begin
+  receipt:=public.record_order_billing_document(o,'receipt',null,null,'SYNTHETIC FINANCE','REC-1',current_date,100,10,false,'QA-ISSUANCE',encode(pdf,'base64'));
+  begin
+   perform public.record_order_billing_document(o,'credit_note',current_setting('refund.second')::uuid,receipt,'Synthetic finance','CN-2',current_date,60,7,false,'QA-CREDIT',encode(pdf,'base64'));
+   raise exception 'FAIL: cumulative credit exceeded the original tax';
+  exception when sqlstate 'BIL01' then null; end;
+  begin
+   perform public.record_order_billing_document(o,'credit_note',current_setting('refund.second')::uuid,receipt,'Synthetic finance','CN-2',current_date,60,5,false,'QA-CREDIT',encode(pdf,'base64'));
+   raise exception 'FAIL: cumulative credit exceeded the original net';
+  exception when sqlstate 'BIL01' then null; end;
+  perform public.record_order_billing_document(o,'credit_note',current_setting('refund.second')::uuid,receipt,'Synthetic finance','CN-2',current_date,60,6,false,'QA-CREDIT',encode(pdf,'base64'));
+  raise exception 'Rollback this independent cumulative credit scenario' using errcode='QABIL';
+ exception when sqlstate 'QABIL' then null; end;
  perform set_config('request.jwt.claims',jsonb_build_object('sub',other,'role','authenticated','aal','aal1')::text,true);
  begin
   perform public.download_order_billing_document(invoice);

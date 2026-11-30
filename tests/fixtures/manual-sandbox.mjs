@@ -3,6 +3,7 @@ import { randomInt, randomUUID } from "node:crypto";
 const path = "/fixture/manual";
 const ticketEvent = "83000000-0000-4000-8000-000000000003";
 const ticketEventPath = "/events/synthetic-paid-event";
+const payNowConfiguration = "pmc_DisposablePayNow";
 const products = {
   standard: "84000000-0000-4000-8000-000000000001",
   membership: "84000000-0000-4000-8000-000000000005",
@@ -152,6 +153,13 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
       aal: "aal2",
       page: "/admin",
     },
+    sgBuyer: {
+      id: users.manualSgBuyer,
+      name: "manualSgBuyer",
+      label: "SG sandbox buyer",
+      aal: "aal1",
+      page: "/account/orders",
+    },
   };
   const {
     rows: [setup],
@@ -179,6 +187,32 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
     );
   });
   const buyerIds = [users.manualBuyer, users.customer, users.guest];
+  const sgSponsor = randomUUID();
+  await pg.query(
+    "insert into auth.users(id,email) values($1,'synthetic-sg-sponsor@example.invalid')",
+    [sgSponsor],
+  );
+  await pg.query(
+    `insert into public.distributor_profiles(user_id,external_member_id,code,display_name,market,active,verified_at)
+     values($1,'QA-SG-PAYNOW','QASGPAYNOW','Synthetic Singapore sponsor','SG',true,now())`,
+    [sgSponsor],
+  );
+  await pg.query(
+    "insert into public.sponsor_attributions(user_id,distributor_id) values($1,$2)",
+    [users.manualSgBuyer, sgSponsor],
+  );
+  await pg.query(
+    `insert into public.product_offers(product_id,market,currency,retail_minor,regulatory_approved,approval_reference,max_quantity)
+     values($1,'SG','SGD',500,true,'SYNTHETIC-PAYNOW',5)`,
+    [products.standard],
+  );
+  await pg.query(
+    "insert into public.inventory(product_id,market,on_hand) values($1,'SG',20)",
+    [products.standard],
+  );
+  await pg.exec(
+    "update public.markets set online_sales_approved=true,payments_ready=true,policy_reference='SYNTHETIC-PAYNOW' where code='SG'",
+  );
   await pg.exec(
     "insert into private.riway_member_review_markets values('PH','SYNTHETIC-RIWAY-MEMBER-REVIEW')",
   );
@@ -546,14 +580,15 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
       .end(JSON.stringify({ message: "Invalid or expired sandbox code" }));
   }
 
-  async function createOrder(form, identity) {
-    const product = form.get("product");
+  async function createOrder(form, identity, market = "PH") {
+    const singapore = market === "SG";
+    const product = singapore ? "standard" : form.get("product");
     const productId = Object.hasOwn(products, product)
       ? products[product]
       : null;
     const requestKey = form.get("requestKey");
-    const quantity = Number(form.get("quantity"));
-    const mode = form.get("fulfilment");
+    const quantity = singapore ? 1 : Number(form.get("quantity"));
+    const mode = singapore ? "delivery" : form.get("fulfilment");
     if (
       !productId ||
       !/^[0-9a-f-]{36}$/.test(requestKey ?? "") ||
@@ -565,7 +600,8 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
       throw new Error(
         "Choose an available product, fulfilment method and quantity between 1 and 5.",
       );
-    if (!identity || !buyerIds.includes(identity.id))
+    const allowed = singapore ? [users.manualSgBuyer] : buyerIds;
+    if (!identity || !allowed.includes(identity.id))
       throw new Error("Switch to a buyer identity before creating an order.");
     if (form.get("terms") !== "on")
       throw new Error("Accept the synthetic Terms of Sale.");
@@ -576,10 +612,14 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
         : { method: mode },
     );
     const code = form.get("voucher")?.trim().slice(0, 40) || null;
+    const destination = singapore
+      ? { ...address, country: "SG", city: "Singapore", postal_code: "000001" }
+      : address;
     const {
       rows: [{ checkout_terms_version: terms }],
     } = await pg.query(
-      "select checkout_terms_version from public.markets where code='PH'",
+      "select checkout_terms_version from public.markets where code=$1",
+      [market],
     );
     return pg.transaction(async (tx) => {
       await tx.query("select set_config('request.jwt.claims',$1,true)", [
@@ -593,8 +633,8 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
       const {
         rows: [{ quote }],
       } = await tx.query(
-        "select public.quote_fulfilment_checkout('PH',$1::jsonb,$2,$3::jsonb) as quote",
-        [items, code, selection],
+        "select public.quote_fulfilment_checkout($1,$2::jsonb,$3,$4::jsonb) as quote",
+        [market, items, code, selection],
       );
       const membership = quote.membership;
       const consent =
@@ -609,10 +649,11 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
       const {
         rows: [{ id }],
       } = await tx.query(
-        "select public.create_fulfilment_order('PH',$1::jsonb,$2::jsonb,$3,$4,$5,$6,$7::jsonb,$8::jsonb) as id",
+        "select public.create_fulfilment_order($1,$2::jsonb,$3::jsonb,$4,$5,$6,$7,$8::jsonb,$9::jsonb) as id",
         [
+          market,
           items,
-          JSON.stringify(address),
+          JSON.stringify(destination),
           requestKey,
           terms,
           code,
@@ -621,7 +662,56 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
           selection,
         ],
       );
+      if (singapore) {
+        await tx.exec("set local role service_role");
+        await tx.query(
+          "select public.prepare_hosted_stripe_checkout($1,$2,false,'https://example.invalid','paynow',$3)",
+          [id, identity.id, payNowConfiguration],
+        );
+        return `Created synthetic PayNow order ${id}.`;
+      }
       return `Created pending order ${id}. Open the order, cancel it as the buyer, or simulate settlement below.`;
+    });
+  }
+
+  async function simulatePayNow(form, identity, phase) {
+    const id = form.get("payNowOrder");
+    if (
+      identity?.id !== users.manualSgBuyer ||
+      !/^[a-f0-9-]{36}$/.test(id ?? "")
+    )
+      throw new Error(
+        "Sign in as the SG sandbox buyer and choose a PayNow order.",
+      );
+    const expired = phase === "expired";
+    const paid = phase === "paid";
+    const key = id.replaceAll("-", "");
+    return pg.transaction(async (tx) => {
+      await tx.exec("set local role service_role");
+      const {
+        rows: [{ attempt }],
+      } = await tx.query(
+        "select public.prepare_hosted_stripe_checkout($1,$2,false,'https://example.invalid','paynow') as attempt",
+        [id, identity.id],
+      );
+      const {
+        rows: [{ result }],
+      } = await tx.query(
+        "select public.apply_stripe_paynow_checkout_event($1,$2,$3,$4,false,$5,'sgd',$6,$7,$8,false,$9,$10) as result",
+        [
+          `evt_manual_paynow_${phase}_${key}`,
+          attempt.id,
+          id,
+          attempt.sessionId ?? `cs_test_paynow_${key}`,
+          attempt.amount,
+          expired ? "expired" : "complete",
+          paid ? "paid" : "unpaid",
+          paid ? `pi_paynow${key}` : null,
+          payNowConfiguration,
+          paid ? "paynow" : null,
+        ],
+      );
+      return `Simulated PayNow outcome for ${id}: ${result}.`;
     });
   }
 
@@ -730,6 +820,15 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
       from public.orders where user_id=any($1::uuid[]) order by created_at desc limit 15`,
       [buyerIds],
     );
+    const payNowOrders =
+      identity?.id === users.manualSgBuyer
+        ? (
+            await pg.query(
+              "select s.order_id,s.phase from private.stripe_checkouts s join public.orders o on o.id=s.order_id where o.user_id=$1 and s.paynow_configuration is not null order by o.created_at desc limit 15",
+              [identity.id],
+            )
+          ).rows
+        : [];
     const { rows: outbox } = await pg.query(
       `select order_id, event_type, status, attempts, last_error_code, ack_reference
       from private.compensation_volume_events order by created_at desc limit 15`,
@@ -810,6 +909,38 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
       ${form(`<label>Order <select name="order">${orders.map((o) => `<option value="${o.id}">${o.id.slice(0, 8)} · ${escape(o.payment_status)} · ${escape(o.status)}</option>`).join("")}</select></label>
       ${button("pay", "Simulate payment")} ${button("expire", "Simulate expiry")}`)}
       <p>Repeat a payment event for the same order to check duplicate handling.</p></section>
+      <section><h2>Singapore PayNow sandbox</h2><p>Sign in as the SG sandbox buyer to create a synthetic SGD 5 order and simulate hosted payment outcomes.</p>
+      ${
+        identity?.id === users.manualSgBuyer
+          ? form(`<input type="hidden" name="requestKey" value="${randomUUID()}">
+        <label><input type="checkbox" name="terms">Accept synthetic Singapore Terms of Sale</label>
+        ${button("paynow:create", "Create synthetic PayNow order")}`)
+          : ""
+      }
+      ${
+        payNowOrders.length
+          ? form(`<label>PayNow order <select name="payNowOrder">${payNowOrders
+              .map(
+                (o) =>
+                  `<option value="${o.order_id}">${o.order_id} · ${escape(o.phase)}</option>`,
+              )
+              .join("")}</select></label>
+        ${button("paynow:processing", "Simulate unpaid PayNow return")}
+        ${button("paynow:paid", "Simulate confirmed PayNow payment")}
+        ${button("paynow:expired", "Simulate PayNow expiry")}`)
+          : ""
+      }
+      ${
+        payNowOrders.length
+          ? `<p>${links(
+              payNowOrders.map((o) => [
+                `Order ${o.order_id.slice(0, 8).toUpperCase()}`,
+                `/account/orders/${o.order_id}`,
+              ]),
+            )}</p>`
+          : ""
+      }
+      </section>
       <section><h2>Replenishment</h2><p>${links([
         ["Your schedules", "/account/replenishment"],
         ["Staff schedule rules", "/admin/replenishment"],
@@ -941,6 +1072,13 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
     let message;
     try {
       if (action === "create") message = await createOrder(form, identity);
+      else if (action === "paynow:create")
+        message = await createOrder(form, identity, "SG");
+      else if (
+        kind === "paynow" &&
+        ["processing", "paid", "expired"].includes(option)
+      )
+        message = await simulatePayNow(form, identity, option);
       else if (action === "queue-replenishment-reminders") {
         const queued = await pg.transaction(async (tx) => {
           await tx.exec("set local role service_role");

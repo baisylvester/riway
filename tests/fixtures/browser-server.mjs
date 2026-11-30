@@ -101,6 +101,7 @@ export const users = {
     manualBuyer: "81000000-0000-4000-8000-000000000007",
     manualSgStaff: "81000000-0000-4000-8000-000000000008",
     guest: "81000000-0000-4000-8000-000000000009",
+    manualSgBuyer: "81000000-0000-4000-8000-000000000010",
   }),
 };
 await pg.exec(`insert into auth.users(id,email,email_confirmed_at)values ${Object.entries(

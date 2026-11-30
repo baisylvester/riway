@@ -26,6 +26,7 @@ export default async function Payments() {
     currency: string;
     attention: string | null;
     updated_at: string;
+    method?: "paynow" | "renewal" | "checkout";
   }>;
   const xenditRows = (xenditResult.data ?? []) as Array<{
     order_id: string;
@@ -62,6 +63,7 @@ export default async function Payments() {
                 <th>Order</th>
                 <th>Market</th>
                 <th>Mode</th>
+                <th>Method</th>
                 <th>Total</th>
                 <th>Stripe status</th>
                 <th>Attention</th>
@@ -73,6 +75,13 @@ export default async function Payments() {
                   <td>{r.order_id.slice(0, 8).toUpperCase()}</td>
                   <td>{r.market}</td>
                   <td>{r.livemode ? "Live" : "Test"}</td>
+                  <td>
+                    {r.method === "paynow"
+                      ? "PayNow"
+                      : r.method === "renewal"
+                        ? "Renewal"
+                        : "Checkout"}
+                  </td>
                   <td>{money(r.amount_minor, r.currency.toUpperCase())}</td>
                   <td>{r.phase}</td>
                   <td>{r.attention ?? "—"}</td>

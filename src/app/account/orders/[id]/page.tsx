@@ -202,10 +202,12 @@ export default async function Order({
         phase={payment.data?.phase}
         mode={payment.data?.livemode}
         channel={
-          gateway === "xendit" && payment.data?.channel
-            ? (catalogueChannel(market, payment.data.channel)?.label ??
-              payment.data.channel)
-            : undefined
+          gateway === "xendit"
+            ? (catalogueChannel(market, payment.data?.channel)?.label ??
+              payment.data?.channel)
+            : stripe.data?.payNow === true
+              ? "PayNow"
+              : undefined
         }
         expiresAt={gateway === "xendit" ? payment.data?.expiresAt : undefined}
         returned={returned}

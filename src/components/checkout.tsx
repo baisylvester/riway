@@ -21,6 +21,7 @@ import {
   type Gateway,
 } from "./payment-method";
 import type { ChannelGroup, XenditChannel } from "@/lib/xendit-channels";
+import { payNowAmountEligible } from "@/lib/paynow";
 import type {
   CheckoutFulfilment,
   ServiceCentre,
@@ -51,6 +52,7 @@ export function Checkout({
     mode: string;
     message: string;
     termsVersion?: string;
+    payNow?: boolean;
   };
   xendit?: {
     enabled: boolean;
@@ -145,6 +147,16 @@ export function Checkout({
     }
     const selection = enabled ? selectionPayload(method) : undefined;
     if (selection === null) {
+      setMessage({ key: "checkoutChoosePayment" });
+      return;
+    }
+    if (
+      selection?.gateway === "stripe" &&
+      selection.method === "paynow" &&
+      (!payment.payNow ||
+        !currentQuote ||
+        !payNowAmountEligible(currentQuote.totalMinor))
+    ) {
       setMessage({ key: "checkoutChoosePayment" });
       return;
     }
@@ -363,6 +375,7 @@ export function Checkout({
             gateways={gateways}
             channels={xendit.channels}
             totalMinor={currentQuote.totalMinor}
+            payNow={payment.payNow}
             value={method}
             onChange={setMethod}
             disabled={busy}

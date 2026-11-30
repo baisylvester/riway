@@ -159,6 +159,7 @@ try {
     "bonus_campaigns.sql",
     "returns_refunds.sql",
     "locale_content.sql",
+    "magazine_links.sql",
     "checkout.sql",
     "operations.sql",
     "operations_monitoring.sql",

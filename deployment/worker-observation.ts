@@ -27,7 +27,13 @@ function httpsOrigin(value: string | undefined) {
   }
 }
 
-export function observationScope(env: ObservationEnvironment) {
+export function observationScope(
+  env: ObservationEnvironment = {
+    OPERATIONS_MONITORING: process.env.OPERATIONS_MONITORING,
+    SITE_URL: process.env.SITE_URL,
+    NEXT_PUBLIC_SITE_URL: process.env.NEXT_PUBLIC_SITE_URL,
+  },
+) {
   const host = httpsOrigin(configuredSiteUrl(env))?.hostname;
   return env.OPERATIONS_MONITORING === "true" &&
     host &&

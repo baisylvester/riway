@@ -1,4 +1,5 @@
 import "server-only";
+import { workerKeySchema, workerLabels } from "@/lib/integration-health";
 import { Resend } from "resend";
 import { z } from "zod";
 import { configuredSiteUrl } from "../lib/site-url";
@@ -113,6 +114,7 @@ export function emailProvider() {
 
 export type Notification =
   | { type: "support_received"; reference: string }
+  | { type: "worker_incident_alert"; reference: string; context: unknown }
   | { type: "event_registered"; reference: string }
   | { type: "inventory_alert"; reference: string }
   | { type: "membership_requested"; reference: string }
@@ -281,6 +283,26 @@ function siteOrigin() {
 }
 
 export function notificationContent(notification: Notification) {
+  if (notification.type === "worker_incident_alert") {
+    const report = z
+      .object({
+        market: z.enum(["PH", "SG", "MY"]),
+        worker: workerKeySchema,
+        reason: z.enum(["failed", "late"]),
+      })
+      .parse(notification.context);
+    const subject = `RIWAY ${report.market} worker incident`;
+    const message = `${workerLabels[report.worker]} ${report.reason === "late" ? "has a late heartbeat." : "has a failed scheduled run."}`;
+    const url = new URL(
+      `/admin/monitoring?market=${report.market}`,
+      siteOrigin(),
+    ).href;
+    return {
+      subject,
+      text: `${message}\n${url}`,
+      html: `<p>${escaped(message)}</p><p><a href="${escaped(url)}">Open integration monitoring</a></p>`,
+    };
+  }
   if (notification.type === "test_renewal_payment_failed") {
     const subject = "RIWAY sandbox renewal needs attention";
     const message =

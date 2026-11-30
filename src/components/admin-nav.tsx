@@ -24,6 +24,7 @@ export function AdminNav() {
         ["compensation", "RIWAY volume sync"],
         ["distributors", "Distributor tools"],
         ["library", "Campaign library"],
+        ["magazine", "Magazine links"],
         ["product-content", "Product content"],
         ["content", "Content"],
         ["events", "Event attendance"],

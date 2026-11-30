@@ -1,12 +1,16 @@
 import { observationScope } from "../../../../deployment/worker-observation";
+import { z } from "zod";
+import { StaffActionForm } from "@/components/staff-action-form";
 import { session } from "@/lib/data";
 import { marketSchema, markets, type Market } from "@/lib/domain";
 import {
   integrationHealthSchema,
   queueLabels,
+  workerAlertSchema,
   workerLabels,
   workerStatus,
 } from "@/lib/integration-health";
+import { saveWorkerAlert } from "./actions";
 
 export const metadata = { title: "Integration monitoring" };
 
@@ -38,11 +42,7 @@ export default async function Monitoring({
   const market = allowed.includes(selected as Market)
     ? (selected as Market)
     : allowed[0];
-  const deployment = observationScope({
-    OPERATIONS_MONITORING: process.env.OPERATIONS_MONITORING,
-    SITE_URL: process.env.SITE_URL,
-    NEXT_PUBLIC_SITE_URL: process.env.NEXT_PUBLIC_SITE_URL,
-  });
+  const deployment = observationScope();
   const configuredMinutes = Number(
     process.env.OPERATIONS_HEARTBEAT_STALE_MINUTES,
   );
@@ -59,6 +59,20 @@ export default async function Monitoring({
       })
     : null;
   const health = integrationHealthSchema.safeParse(response?.data);
+  const alerts =
+    market && deployment && health.success
+      ? z
+          .array(workerAlertSchema)
+          .max(4)
+          .safeParse(
+            (
+              await client.rpc("my_worker_alert_subscriptions", {
+                p_market: market,
+                p_deployment: deployment,
+              })
+            ).data,
+          )
+      : null;
   return (
     <div className="stack">
       <h1>Integration monitoring</h1>
@@ -141,6 +155,87 @@ export default async function Monitoring({
             </>
           ) : (
             <p>Worker heartbeat collection is disabled for this deployment.</p>
+          )}
+          {market && deployment && alerts?.success && (
+            <section className="stack">
+              <h2>Worker incident emails</h2>
+              <p>
+                Alerts use your verified staff email. One message is queued per
+                incident while you have access. Email delivery must be enabled
+                for this deployment.
+              </p>
+              {health.data.workers.length > 0 && (
+                <div className="panel">
+                  <StaffActionForm
+                    action={saveWorkerAlert}
+                    submit="Save incident email"
+                  >
+                    <input type="hidden" name="market" value={market} />
+                    <input type="hidden" name="action" value="subscribe" />
+                    <label>
+                      Observed worker{" "}
+                      <select name="worker">
+                        {health.data.workers.map((entry) => (
+                          <option key={entry.key} value={entry.key}>
+                            {workerLabels[entry.key]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Minutes without a successful run{" "}
+                      <input
+                        type="number"
+                        name="threshold"
+                        min={2}
+                        max={60}
+                        defaultValue={staleMinutes}
+                        required
+                      />
+                    </label>
+                    <label>
+                      Approval reference{" "}
+                      <input
+                        name="reference"
+                        minLength={5}
+                        maxLength={120}
+                        required
+                      />
+                    </label>
+                    <label className="check">
+                      <input type="checkbox" name="approved" required /> Use my
+                      verified staff email for this alert.
+                    </label>
+                  </StaffActionForm>
+                </div>
+              )}
+              {alerts.data.map((alert) => (
+                <article className="panel" key={alert.worker}>
+                  <h3>{workerLabels[alert.worker]}</h3>
+                  <p>
+                    {alert.threshold} minutes · Approval{" "}
+                    {alert.approvalReference}
+                  </p>
+                  {alert.incidentOpenedAt && (
+                    <p>
+                      Open incident since {utc(alert.incidentOpenedAt)} UTC.
+                    </p>
+                  )}
+                  <StaffActionForm
+                    action={saveWorkerAlert}
+                    submit="Stop this incident email"
+                  >
+                    <input type="hidden" name="market" value={market} />
+                    <input type="hidden" name="worker" value={alert.worker} />
+                    <input type="hidden" name="action" value="withdraw" />
+                    <label className="check">
+                      <input type="checkbox" name="approved" required /> Stop
+                      sending this worker alert to me.
+                    </label>
+                  </StaffActionForm>
+                </article>
+              ))}
+            </section>
           )}
           <h2>Market queues</h2>
           <p className="small muted">

@@ -13,7 +13,8 @@ The existing hosted staging Worker historically shared the production database. 
 
 - `/api/health` checks database reachability. `/admin/monitoring` shows market-specific backlog, holds and recent failures for MFA administrators and operations staff. The connected database determines the counts.
 - After the monitoring migration, `OPERATIONS_MONITORING=true` enables schedule observations for the deployment’s HTTPS hostname. Set it in the reviewed Worker configuration. `OPERATIONS_HEARTBEAT_STALE_MINUTES` sets the dashboard threshold, with a five-minute default.
-- The four workers emit only name, outcome and timing. Test worker loss and recovery on the isolated target. An authorized operator still needs to configure availability probes, alert destinations, owner coverage, and checkout/error thresholds.
+- The four workers emit only name, outcome and timing. An MFA market operator can subscribe their verified email to one observed worker, set an approved threshold, and withdraw the subscription. Enable `OPERATIONS_INCIDENT_EMAIL=true` with the existing authorized sender. Repeated observations produce one alert until recovery. The sender checks role and incident status again before delivery.
+- Exercise worker loss and recovery on the isolated target. Use an external availability/error probe for app, database, scheduler, and email failure. Record the approved alarm thresholds, escalations and owner coverage.
 
 ## Encrypted PostgreSQL backups
 

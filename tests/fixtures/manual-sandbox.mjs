@@ -186,6 +186,83 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
     [ticketEvent],
   );
   await pg.exec("insert into private.test_event_ticket_runtime default values");
+  await pg.exec(
+    "insert into private.courier_test_markets values('PH','SYNTHETIC-COURIER-TEST')",
+  );
+
+  async function simulateCourier(form, identity, action) {
+    const order = form.get("courierOrder");
+    if (
+      identity?.id !== users.reviewer ||
+      identity.aal !== "aal2" ||
+      !/^[a-f0-9-]{36}$/.test(order ?? "")
+    )
+      throw new Error("Choose a paid delivery as the PH reviewer with MFA.");
+    return pg.transaction(async (tx) => {
+      if (action === "book") {
+        const synthetic = {
+          name: "Synthetic shipment contact",
+          address: { country: "PH" },
+        };
+        const {
+          rows: [{ attempt }],
+        } = await tx.query(
+          "select public.prepare_courier_test_shipment($1,$2,$3) as attempt",
+          [
+            order,
+            identity.id,
+            JSON.stringify({
+              service_type: "Parcel",
+              service_level: "Standard",
+              from: synthetic,
+              to: synthetic,
+              parcel_job: { is_pickup_required: false },
+            }),
+          ],
+        );
+        if (attempt.state === "submit")
+          await tx.query("select public.bind_courier_test_shipment($1,$2,$3)", [
+            order,
+            attempt.payload.requested_tracking_number,
+            `NINJA${attempt.payload.requested_tracking_number}`,
+          ]);
+        return `Synthetic courier shipment ${order}: ${attempt.state === "waiting" ? "waiting" : "accepted"}.`;
+      }
+      const {
+        rows: [shipment],
+      } = await tx.query(
+        "select tracking_id from private.courier_test_shipments where order_id=$1",
+        [order],
+      );
+      if (!shipment?.tracking_id)
+        throw new Error("Reserve a synthetic courier shipment first.");
+      if (action === "waybill") {
+        const {
+          rows: [{ tracking }],
+        } = await tx.query(
+          "select public.claim_courier_test_operation($1,'waybill') as tracking",
+          [order],
+        );
+        if (!tracking)
+          return "A signed ready status is required, and each waybill can be requested once.";
+        await tx.query("select public.store_courier_test_waybill($1,$2,$3)", [
+          order,
+          tracking,
+          Buffer.from(
+            "%PDF-1.7\n% Synthetic courier label fixture\n%%EOF\n",
+          ).toString("base64"),
+        ]);
+        return "Synthetic waybill saved. Download it from the staff order.";
+      }
+      const {
+        rows: [{ outcome }],
+      } = await tx.query(
+        "select public.apply_courier_test_event($1,$2,$3,clock_timestamp()) as outcome",
+        [order, shipment.tracking_id, action],
+      );
+      return `Synthetic courier status ${action}: ${outcome}.`;
+    });
+  }
 
   async function simulateTicket(form, identity, action) {
     if (action === "refund") {
@@ -756,6 +833,15 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
           : ""
       }
       </section>
+      <section><h2>Courier sandbox</h2><p>Create and pay for a synthetic delivery as a buyer. Use the PH reviewer with MFA to reserve a test shipment, record a carrier status and save a sample waybill.</p>
+      ${form(`<label>Courier order <select name="courierOrder">${orders
+        .filter((o) => o.payment_status === "paid")
+        .map((o) => `<option value="${o.id}">${o.id}</option>`)
+        .join("")}</select></label>
+        ${button("courier:book", "Reserve synthetic courier shipment")} ${button("courier:ready", "Simulate carrier ready for pickup")}
+        ${button("courier:waybill", "Save synthetic courier waybill")} ${button("courier:delivery_exception", "Simulate delivery exception")}
+        ${button("courier:cancelled", "Simulate carrier cancellation")}`)}
+      </section>
       <section><h2>Provider outcomes</h2><p>${links([
         ["Membership review", "/admin/memberships"],
         ["Compensation", "/admin/compensation"],
@@ -871,6 +957,17 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
         ["reserve", "paid", "expired", "refund"].includes(option)
       )
         message = await simulateTicket(form, identity, option);
+      else if (
+        kind === "courier" &&
+        [
+          "book",
+          "ready",
+          "waybill",
+          "delivery_exception",
+          "cancelled",
+        ].includes(option)
+      )
+        message = await simulateCourier(form, identity, option);
       else if (action === "pay" || action === "expire")
         message = await payment(form, action);
       else if (

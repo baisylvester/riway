@@ -13,6 +13,7 @@ import { catalogueChannel, eligibleChannels } from "@/lib/xendit-channels";
 import { asMarket } from "@/lib/domain";
 import { orderFulfilmentSchema, orderStatusLabels } from "@/lib/fulfilment";
 import { FulfilmentTimeline } from "@/components/fulfilment-timeline";
+import { CourierTestShipment } from "@/components/courier-test-shipment";
 import { orderCancellationSchema } from "@/lib/cancellation";
 import { CancelOrderForm } from "@/components/cancel-order-form";
 import { TrackPurchase } from "@/components/commerce-tracking";
@@ -127,6 +128,7 @@ export default async function Order({
       {fulfilment?.success && fulfilment.data.orderId === id && (
         <FulfilmentTimeline fulfilment={fulfilment.data} />
       )}
+      <CourierTestShipment order={id} market={asMarket(o.market)} />
       {o.order_items.map(
         (i: {
           id: string;

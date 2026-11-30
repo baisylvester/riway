@@ -7,6 +7,12 @@ export const workerLabels = {
   email: "Notifications",
   compensation: "RIWAY volume sync",
 } as const;
+export const workerKeySchema = z.enum([
+  "payments",
+  "refunds",
+  "email",
+  "compensation",
+]);
 
 export const queueLabels = {
   stripe_test: "Stripe · test",
@@ -21,17 +27,18 @@ export const queueLabels = {
 
 const timestamp = z.iso.datetime({ offset: true });
 const count = z.number().int().nonnegative();
+export const workerAlertSchema = z.object({
+  worker: workerKeySchema,
+  threshold: z.number().int().min(2).max(60),
+  approvalReference: z.string(),
+  incidentOpenedAt: timestamp.nullable(),
+});
 export const integrationHealthSchema = z.object({
   market: marketSchema,
   checkedAt: timestamp,
   workers: z
     .object({
-      key: z.enum(
-        Object.keys(workerLabels) as [
-          keyof typeof workerLabels,
-          ...(keyof typeof workerLabels)[],
-        ],
-      ),
+      key: workerKeySchema,
       outcome: z.enum(["succeeded", "failed", "disabled"]),
       lastScheduledAt: timestamp,
       lastSuccessAt: timestamp.nullable(),

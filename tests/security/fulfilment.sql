@@ -48,6 +48,61 @@ do $$ declare c jsonb; oid uuid:=current_setting('fulfil_qa.order1')::uuid; begi
 end $$;
 reset role;
 
+insert into private.courier_test_markets values('PH','SYNTHETIC-COURIER-TEST');
+set local role service_role;
+do $$
+declare oid uuid:=current_setting('fulfil_qa.order1')::uuid; a uuid:=current_setting('fulfil_qa.ops')::uuid;
+  test_payload jsonb:='{"service_type":"Parcel","service_level":"Standard","from":{"address":{"country":"PH"}},"to":{"address":{"country":"PH"}},"parcel_job":{"is_pickup_required":false}}';
+  prepared jsonb; ref text; change_at timestamptz:=clock_timestamp(); tracking text:='NINJAQATEST01';
+begin
+  begin perform public.prepare_courier_test_shipment(current_setting('fulfil_qa.order2')::uuid,a,test_payload);
+    raise exception 'FAIL: unpaid order sent to courier'; exception when invalid_parameter_value then null; end;
+  prepared:=public.prepare_courier_test_shipment(oid,a,test_payload);
+  ref:=prepared->'payload'->>'requested_tracking_number';
+  if prepared->>'state'<>'submit' or ref is null or prepared->'payload'->'reference'->>'merchant_order_number'<>'RWY-TEST-'||oid then
+    raise exception 'FAIL: courier reservation facts'; end if;
+  if public.prepare_courier_test_shipment(oid,a,test_payload)->>'state'<>'waiting' then
+    raise exception 'FAIL: duplicate requests would book twice'; end if;
+  begin perform public.bind_courier_test_shipment(oid,'WRONGREF0',tracking);
+    raise exception 'FAIL: unbound courier response'; exception when invalid_parameter_value then null; end;
+  if public.claim_courier_test_operation(oid,'waybill') is not null then raise exception 'FAIL: label generated without signed readiness'; end if;
+  if public.apply_courier_test_event(oid,tracking,'ready',change_at)<>'recorded' or
+     public.apply_courier_test_event(oid,tracking,'ready',change_at)<>'duplicate' then
+    raise exception 'FAIL: signed callback or replay'; end if;
+  perform public.bind_courier_test_shipment(oid,ref,tracking);
+  begin perform public.apply_courier_test_event(oid,'NINJAOTHER01','ready',change_at);
+    raise exception 'FAIL: tracking switched via callback'; exception when invalid_parameter_value then null; end;
+  if public.claim_courier_test_operation(oid,'waybill')<>tracking or public.claim_courier_test_operation(oid,'waybill') is not null then
+    raise exception 'FAIL: provider waybill is not single-use'; end if;
+  perform public.store_courier_test_waybill(oid,tracking,'JVBERi0xLjc=');
+  if public.claim_courier_test_operation(oid,'cancel')<>tracking or public.claim_courier_test_operation(oid,'cancel') is not null then
+    raise exception 'FAIL: courier cancellation claim'; end if;
+  perform public.apply_courier_test_event(oid,tracking,'cancelled',change_at);
+  perform public.apply_courier_test_event(oid,tracking,'in_transit',change_at+interval '1 second');
+  if public.claim_courier_test_operation(oid,'waybill') is not null then raise exception 'FAIL: terminal courier phase regressed'; end if;
+end $$;
+reset role;
+set local role authenticated;
+do $$
+declare oid uuid:=current_setting('fulfil_qa.order1')::uuid; facts jsonb;
+begin
+  perform set_config('request.jwt.claims',jsonb_build_object('sub',current_setting('fulfil_qa.ops'),'role','authenticated','aal','aal2')::text,true);
+  facts:=public.courier_test_tracking(oid,true);
+  if facts->>'status'<>'cancelled' or public.get_courier_test_waybill(oid) is distinct from 'JVBERi0xLjc=' then
+    raise exception 'FAIL: scoped courier evidence or waybill unavailable'; end if;
+  perform set_config('request.jwt.claims',jsonb_build_object('sub',current_setting('fulfil_qa.wrong'),'role','authenticated','aal','aal2')::text,true);
+  if public.courier_test_tracking(oid,true) is not null or public.get_courier_test_waybill(oid) is not null then
+    raise exception 'FAIL: other market courier or label disclosure'; end if;
+  perform set_config('request.jwt.claims',jsonb_build_object('sub',current_setting('fulfil_qa.customer'),'role','authenticated','aal','aal1')::text,true);
+  facts:=public.courier_test_tracking(oid,false);
+  if facts->>'trackingId'<>'NINJAQATEST01' or (facts->>'waybillAvailable')::boolean or public.get_courier_test_waybill(oid) is not null
+    or public.staff_courier_test_access(oid) is not null then raise exception 'FAIL: buyer tracking or label projection'; end if;
+  if public.order_fulfilment(oid)->>'status'<>'paid' then raise exception 'FAIL: sandbox courier changed order fulfilment'; end if;
+  begin perform public.apply_courier_test_event(oid,'NINJAQATEST01','delivered',now());
+    raise exception 'FAIL: untrusted courier event'; exception when insufficient_privilege then null; end;
+end $$;
+reset role;
+
 set local role authenticated;
 do $$ declare who text; oid uuid:=current_setting('fulfil_qa.order1')::uuid; r jsonb; begin
  -- Customers, editors, other-market operations and unverified admins cannot fulfil.

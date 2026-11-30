@@ -6,7 +6,7 @@ The current review branch is `feat/riway-proposal-gaps-20261130`, based on GitHu
 
 On the disposable test environment, 726 unit tests and the production Webpack build passed with Node 24.22.3. A fresh PostgreSQL run passed 55 migrations and 33 rollback suites. Eight parallel paid ticket requests held two seats, refused six and created zero unpaid registrations. The four manual browser scenarios passed, including renewal success/decline and ticket seat holds/payment/refund. The encrypted restore rejected a changed archive and verified restored rows and access controls.
 
-The candidate's hosted RIWAY membership and compensation, Stripe and courier account acceptance, authorized sender delivery and independent release checks are separate milestones. See [external dependencies](EXTERNAL-DEPENDENCIES.md).
+The [handoff](handoff.md) records the additional Ninja Van sandbox adapter, approved Magazine links and opt-in worker incident emails. The latest unit suite passed 730 tests in 86 files. PostgreSQL verified 58 migrations and 34 suites, including carrier tracking and incident deduplication. A fresh desktop/mobile browser run passed 46 cases, and two separate Magazine cases passed. See [external dependencies](EXTERNAL-DEPENDENCIES.md) for hosted RIWAY, Stripe, courier, email and release acceptance.
 
 ## Previous handover — 26 November 2026
 

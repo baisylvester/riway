@@ -56,6 +56,50 @@ async function identity(context: BrowserContext, role: keyof typeof users) {
 }
 test.describe.configure({ mode: "serial" });
 
+test("approved Magazine links resolve by market and stop resolving after withdrawal", async ({
+  page,
+  context,
+  request,
+}, testInfo) => {
+  const code = `magazine-qa-${testInfo.project.name}`;
+  await identity(context, "reviewer");
+  await page.goto("/admin/magazine");
+  const main = page.getByRole("main");
+  await main.getByLabel("Link code").fill(code);
+  await main.getByLabel("Destination").selectOption("product");
+  await main
+    .getByLabel("Product slug for a product page")
+    .fill("synthetic-qualifier-desktop");
+  await main.getByLabel("Approval reference").fill("SYNTHETIC-MAGAZINE");
+  await main
+    .getByLabel("I verified this link with the Magazine owner.")
+    .check();
+  await main.getByRole("button", { name: "Approve Magazine link" }).click();
+  const entry = main.getByRole("article").filter({ hasText: code });
+  await expect(
+    entry.getByRole("link", { name: "Open Magazine link" }),
+  ).toBeVisible();
+
+  const url = `/magazine/${code}?lang=fil&next=https://example.invalid`;
+  const open = await request.get(url, { maxRedirects: 0 });
+  expect(open.status()).toBe(307);
+  expect(open.headers().location).toBe(
+    `/fil/shop/synthetic-qualifier-desktop?utm_source=riway_magazine&utm_medium=app&utm_campaign=${code}`,
+  );
+  expect(open.headers()["cache-control"]).toContain("no-store");
+  const wrong = await request.get(url, {
+    maxRedirects: 0,
+    headers: { Cookie: "riway-market=SG" },
+  });
+  expect(wrong.headers().location).toBe("/shop");
+
+  await entry.getByRole("checkbox").check();
+  await entry.getByRole("button", { name: "Withdraw Magazine link" }).click();
+  await expect(entry.getByText(/Withdrawn/)).toBeVisible();
+  const closed = await request.get(url, { maxRedirects: 0 });
+  expect(closed.headers().location).toBe("/fil/shop");
+});
+
 test("a qualifying purchase releases held volume only after matched RIWAY evidence", async ({
   page,
   context,

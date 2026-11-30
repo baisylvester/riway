@@ -73,4 +73,47 @@ begin
  end if;
 end $$;
 reset role;
+set local role authenticated;
+do $$
+begin
+  perform set_config('request.jwt.claims',jsonb_build_object('sub',current_setting('monitor.ph'),'role','authenticated','aal','aal1')::text,true);
+  begin perform public.save_worker_alert_subscription('PH','review.example.invalid','email',3,'QA-INCIDENT-ALERT',true);
+    raise exception 'FAIL: subscribed without MFA'; exception when insufficient_privilege then null; end;
+  perform set_config('request.jwt.claims',jsonb_build_object('sub',current_setting('monitor.ph'),'role','authenticated','aal','aal2')::text,true);
+  begin perform public.save_worker_alert_subscription('SG','review.example.invalid','email',3,'QA-INCIDENT-ALERT',true);
+    raise exception 'FAIL: subscribed to another market'; exception when insufficient_privilege then null; end;
+  perform public.save_worker_alert_subscription('PH','review.example.invalid','email',3,'QA-INCIDENT-ALERT',true);
+  if (public.my_worker_alert_subscriptions('PH','review.example.invalid')->0->>'threshold')::integer<>3 then
+    raise exception 'FAIL: user alert threshold unavailable'; end if;
+end $$;
+reset role;
+set local role service_role;
+do $$
+begin
+  if public.queue_worker_alerts('other.example.invalid')<>0 or public.queue_worker_alerts('review.example.invalid')<>1
+    or public.queue_worker_alerts('review.example.invalid')<>0 then
+    raise exception 'FAIL: wrong deployment notified or duplicate incident'; end if;
+end $$;
+reset role;
+do $$
+declare j private.notification_jobs;
+begin
+  update private.notification_jobs set status='processing',lease=gen_random_uuid(),lease_until=now()+interval '1 minute'
+    where kind='worker_incident_alert' and user_id=current_setting('monitor.ph')::uuid returning * into j;
+  if j.id is null or not public.notification_authorized(j.id,j.lease) or j.context->>'market'<>'PH' then
+    raise exception 'FAIL: missing scoped alert'; end if;
+  perform public.record_integration_worker_observation('review.example.invalid','email','succeeded',now()-interval '1 minute');
+  if public.notification_authorized(j.id,j.lease) or public.queue_worker_alerts('review.example.invalid')<>0 then
+    raise exception 'FAIL: resolved incident still sends'; end if;
+  update private.integration_worker_observations set last_scheduled_at=now()-interval '5 minutes'
+    where deployment='review.example.invalid' and worker='email';
+  if public.queue_worker_alerts('review.example.invalid')<>1 then
+    raise exception 'FAIL: second independent incident was not notified'; end if;
+  update private.notification_jobs set status='processing',lease=gen_random_uuid(),lease_until=now()+interval '1 minute'
+    where kind='worker_incident_alert' and user_id=current_setting('monitor.ph')::uuid and id<>j.id returning * into j;
+  if j.context->>'reason'<>'late' or not public.notification_authorized(j.id,j.lease) then
+    raise exception 'FAIL: heartbeat incident unavailable'; end if;
+  delete from public.staff_roles where user_id=current_setting('monitor.ph')::uuid and market='PH' and role='operations';
+  if public.notification_authorized(j.id,j.lease) then raise exception 'FAIL: revoked recipient can receive incident data'; end if;
+end $$;
 rollback;

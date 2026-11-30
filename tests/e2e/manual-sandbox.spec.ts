@@ -2,6 +2,71 @@ import { expect, test } from "@playwright/test";
 
 const consoleUrl = "http://127.0.0.1:4682/fixture/manual";
 
+test("courier sandbox shows owner tracking and private waybills", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    process.env.RIWAY_MANUAL_SANDBOX !== "1" ||
+      testInfo.project.name !== "chromium",
+    "Requires one fresh manual sandbox with disposable identities.",
+  );
+  async function signIn(name: string) {
+    await page.goto(consoleUrl);
+    await page.getByRole("button", { name, exact: true }).click();
+    await page.goto(consoleUrl);
+  }
+  await signIn("Existing customer");
+  await page.locator('select[name="product"]').selectOption("standard");
+  await page.getByLabel("Accept synthetic Terms of Sale").check();
+  await page.getByRole("button", { name: "Create pending order" }).click();
+  const status = page.getByRole("status");
+  await expect(status).toContainText("Created pending order");
+  const order = (await status.innerText()).match(/order ([a-f0-9-]{36})/)?.[1];
+  expect(order).toBeTruthy();
+  await page.locator('select[name="order"]').selectOption(order!);
+  await page.getByRole("button", { name: "Simulate payment" }).click();
+  await expect(status).toContainText(": paid.");
+  await signIn("PH reviewer with MFA");
+  async function carrierAction(name: string, message: string) {
+    await page.getByLabel("Courier order").selectOption(order!);
+    await page.getByRole("button", { name, exact: true }).click();
+    await expect(status).toContainText(message);
+  }
+  await carrierAction("Reserve synthetic courier shipment", ": accepted.");
+  await carrierAction(
+    "Save synthetic courier waybill",
+    "A signed ready status is required",
+  );
+  await carrierAction("Simulate carrier ready for pickup", "ready: recorded.");
+  await carrierAction(
+    "Save synthetic courier waybill",
+    "Synthetic waybill saved.",
+  );
+  await carrierAction(
+    "Simulate delivery exception",
+    "delivery_exception: recorded.",
+  );
+  await page.goto(`/admin/orders?order=${order}`);
+  const waybill = await page
+    .getByRole("link", { name: "Download the sandbox waybill" })
+    .getAttribute("href");
+  const shared = await page.request.get(waybill!);
+  expect(shared.status()).toBe(200);
+  expect(shared.headers()["content-disposition"]).toContain("attachment");
+  expect((await shared.body()).toString()).toMatch(/^%PDF-/);
+  await signIn("Existing customer");
+  await page.goto(`/account/orders/${order}`);
+  await expect(
+    page
+      .getByText("Delivery needs attention", { exact: true })
+      .filter({ visible: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/Tracking reference NINJA/).filter({ visible: true }),
+  ).toBeVisible();
+  expect((await page.request.get(waybill!)).status()).toBe(404);
+});
+
 test("paid event sandbox holds capacity, confirms once, and reconciles refunds", async ({
   page,
 }, testInfo) => {
@@ -27,11 +92,9 @@ test("paid event sandbox holds capacity, confirms once, and reconciles refunds",
   await expect(
     main.getByText("Capacity approved.", { exact: true }),
   ).toBeVisible();
-  const terms = main
-    .locator("form")
-    .filter({
-      has: page.getByRole("button", { name: "Approve sandbox ticket sales" }),
-    });
+  const terms = main.locator("form").filter({
+    has: page.getByRole("button", { name: "Approve sandbox ticket sales" }),
+  });
   await terms.getByLabel("Test price in market currency").fill("100.00");
   await terms
     .getByLabel("Reviewed ticket terms")

@@ -28,6 +28,11 @@ export default async function CompensationSync() {
           Review settled refunds against RIWAY
         </Link>
       </p>
+      <p>
+        <Link href="/admin/compensation/acknowledgements">
+          Reconcile RIWAY acknowledgements
+        </Link>
+      </p>
       <p className="muted">
         Each paid order queues its order facts for RIWAY&apos;s compensation
         system. A fully refunded order or supported paid-order cancellation
@@ -109,6 +114,13 @@ export default async function CompensationSync() {
                     </td>
                     <td>{new Date(e.createdAt).toISOString().slice(0, 16)}</td>
                     <td>
+                      {e.attempts > 0 && !e.holdReason && (
+                        <Link
+                          href={`/admin/compensation/acknowledgements?event=${e.id}`}
+                        >
+                          Verify acknowledgement
+                        </Link>
+                      )}
                       {e.status === "failed" && (
                         <CompensationRetryForm id={e.id} />
                       )}

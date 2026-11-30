@@ -25,6 +25,10 @@ The tunnel depends on the machine and both processes staying online. A new Quick
 
 ## Membership, sponsor, compensation and reversal
 
+To verify an existing member ID, sign in as **Existing customer** and open **Verify existing RIWAY membership**. Submit a synthetic member ID and copy its verification code. As **PH reviewer with MFA**, open **Existing RIWAY member review** and record the code and synthetic evidence reference. Try a different sponsor first, then use the simulated authoritative sponsor `QA-BROWSER`. Return to the customer view to confirm the verified ID and sponsor.
+
+To recover a lost acknowledgement, choose **Simulate compensation timeout** on an eligible paid order and copy the volume event ID in the resulting message. As the PH reviewer, open **RIWAY acknowledgement reconciliation** and find that event. Use the frozen reference, total and currency with a synthetic acknowledgement number. Confirm the resulting acknowledged state.
+
 1. Choose **First-time buyer**. On the distributor store, wait for the introduction to link. The seeded sponsor uses referral code `QAFIXTURE` and RIWAY member ID `QA-BROWSER`.
 2. Open **Shop**, add **Synthetic membership package**, and review the current total at checkout. Try delivery and **Synthetic Manila collection centre**. Verify the package and the displayed membership terms and Code of Conduct. The real gateway checkout control stays disabled.
 3. In the console, choose the membership package and collection or delivery. Try creating an order without the membership checkbox to see the refusal, then accept both synthetic agreements and select **Create pending order**. Open the order from **Orders**. Confirm the frozen package, total, fulfilment choice and unpaid status. Keep the order UUID.

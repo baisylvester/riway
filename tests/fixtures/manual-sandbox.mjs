@@ -179,6 +179,9 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
     );
   });
   const buyerIds = [users.manualBuyer, users.customer, users.guest];
+  await pg.exec(
+    "insert into private.riway_member_review_markets values('PH','SYNTHETIC-RIWAY-MEMBER-REVIEW')",
+  );
   await pg.query(
     `insert into public.content_entries(id,slug,kind,title,body,market,starts_at,status)
        values($1,'synthetic-paid-event','event','Synthetic paid sandbox event',
@@ -785,6 +788,7 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
         ["Checkout review", "/checkout"],
         ["Account", "/account"],
         ["Membership", "/account/membership"],
+        ["Verify existing RIWAY membership", "/account/membership/verify"],
         ["Orders", "/account/orders"],
         ["Privacy requests", "/account/privacy"],
         ["Communication preferences", "/account/preferences"],
@@ -844,7 +848,12 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
       </section>
       <section><h2>Provider outcomes</h2><p>${links([
         ["Membership review", "/admin/memberships"],
+        ["Existing RIWAY member review", "/admin/memberships/verify"],
         ["Compensation", "/admin/compensation"],
+        [
+          "RIWAY acknowledgement reconciliation",
+          "/admin/compensation/acknowledgements",
+        ],
         ["Returns", "/admin/returns"],
         ["Billing documents", "/admin/billing"],
         ["Privacy case review", "/admin/privacy"],

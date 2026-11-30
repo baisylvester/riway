@@ -1,4 +1,5 @@
 import Link from "@/components/localized-link";
+import DirectLink from "next/link";
 import { requireSession } from "@/lib/data";
 import { myMembershipsSchema } from "@/lib/membership";
 import { pageNumber } from "@/lib/pagination";
@@ -75,6 +76,9 @@ export default async function AccountMembership({
         <Link className="text-link" href="/membership">
           Membership information →
         </Link>
+        <DirectLink className="text-link" href="/account/membership/verify">
+          Verify an existing RIWAY member ID →
+        </DirectLink>
       </div>
       <section className="stack" aria-labelledby="membership-history-heading">
         <h2 id="membership-history-heading">

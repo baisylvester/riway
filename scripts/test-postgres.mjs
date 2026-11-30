@@ -169,6 +169,7 @@ try {
     "commerce_drafts.sql",
     "commerce_checkout.sql",
     "membership.sql",
+    "riway_member_claims.sql",
     "fulfilment.sql",
     "reports.sql",
     "cancellation.sql",

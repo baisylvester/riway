@@ -2,6 +2,132 @@ import { expect, test } from "@playwright/test";
 
 const consoleUrl = "http://127.0.0.1:4682/fixture/manual";
 
+test("staff reconcile RIWAY acceptance after an ambiguous compensation delivery", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    process.env.RIWAY_MANUAL_SANDBOX !== "1" ||
+      testInfo.project.name !== "chromium",
+    "Requires the disposable manual sandbox.",
+  );
+  await page.goto(consoleUrl);
+  await page
+    .getByRole("button", { name: "PH reviewer with MFA", exact: true })
+    .click();
+  await page.goto(consoleUrl);
+  await page
+    .getByRole("button", { name: "Simulate compensation timeout" })
+    .click();
+  const status = page.getByRole("status");
+  await expect(status).toContainText("Simulated retry");
+  const id = (await status.innerText()).match(/ ([a-f0-9-]{36})\./)?.[1];
+  expect(id).toBeTruthy();
+  await page.goto(`/admin/compensation/acknowledgements?event=${id}`);
+  const article = page
+    .getByRole("main")
+    .getByRole("article")
+    .filter({ visible: true });
+  const external = await article.locator("code").innerText();
+  const facts = (await article.getByText(/^Frozen total/).innerText()).match(
+    /Frozen total ([0-9]+) minor units · (PHP|SGD|MYR)/,
+  );
+  expect(facts).toBeTruthy();
+  await article
+    .getByLabel("External reference on the RIWAY record")
+    .fill(external);
+  await article
+    .getByLabel("Total in minor units on the RIWAY record")
+    .fill(facts![1]);
+  await article
+    .getByLabel("Currency on the RIWAY record")
+    .selectOption(facts![2]);
+  await article
+    .getByLabel("RIWAY acknowledgement reference")
+    .fill("SYNTHETIC-RIWAY-RECOVERY");
+  await article.getByRole("checkbox").check();
+  await article
+    .getByRole("button", { name: "Record RIWAY acknowledgement" })
+    .click();
+  await expect(article.getByText(/· acknowledged$/)).toBeVisible();
+  await expect(
+    article.getByRole("button", { name: "Record RIWAY acknowledgement" }),
+  ).toHaveCount(0);
+});
+
+test("existing RIWAY member review matches the owner code and verified sponsor", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    process.env.RIWAY_MANUAL_SANDBOX !== "1" ||
+      testInfo.project.name !== "chromium",
+    "Requires a fresh disposable manual sandbox.",
+  );
+  async function signIn(name: string) {
+    await page.goto(consoleUrl);
+    await page.getByRole("button", { name, exact: true }).click();
+  }
+  await signIn("Existing customer");
+  await page.goto("/account/membership/verify");
+  const panel = page.getByRole("main");
+  await panel.getByLabel("RIWAY member ID").fill("QA-EXISTING-RIWAY-01");
+  await panel.getByRole("checkbox").check();
+  await panel.getByRole("button", { name: "Request verification" }).click();
+  const code = panel.locator("code").filter({ visible: true });
+  await expect(code).toHaveText(/^[a-f0-9]{32}$/);
+  const challenge = await code.innerText();
+
+  await signIn("PH reviewer with MFA");
+  await page.goto("/admin/memberships/verify");
+  const claim = panel
+    .getByRole("article")
+    .filter({ hasText: "QA-EXISTING-RIWAY-01" });
+  await expect(claim).toBeVisible();
+  await expect(claim.getByText(challenge)).toHaveCount(0);
+  const form = claim.getByRole("button", {
+    name: "Record verified RIWAY identity",
+  });
+  await claim
+    .getByLabel("Code received through the approved identity check")
+    .fill(challenge);
+  await claim
+    .getByLabel("RIWAY member ID from the member record")
+    .fill("QA-EXISTING-RIWAY-01");
+  await claim.getByLabel("Authoritative sponsor ID").fill("QA-UNKNOWN-SPONSOR");
+  await claim
+    .getByLabel("RIWAY verification reference")
+    .fill("QA-RIWAY-IDENTITY-EVIDENCE");
+  await claim.getByRole("checkbox").check();
+  await form.click();
+  await expect(claim.getByText(/RIWAY placement differs/)).toBeVisible();
+  await claim
+    .getByLabel("Code received through the approved identity check")
+    .fill(challenge);
+  await claim
+    .getByLabel("RIWAY member ID from the member record")
+    .fill("QA-EXISTING-RIWAY-01");
+  await claim.getByLabel("Authoritative sponsor ID").fill("QA-BROWSER");
+  await claim
+    .getByLabel("RIWAY verification reference")
+    .fill("QA-RIWAY-IDENTITY-EVIDENCE");
+  await claim.getByRole("checkbox").check();
+  await form.click();
+  await expect(
+    panel.getByText("No pending claims on this page."),
+  ).toBeVisible();
+
+  await signIn("Existing customer");
+  await page.goto("/account/membership/verify");
+  await expect(
+    panel.getByText("Existing RIWAY identity verified", { exact: true }),
+  ).toBeVisible();
+  await expect(panel.getByText("QA-BROWSER", { exact: true })).toBeVisible();
+  await expect(code).toHaveCount(0);
+  await page.goto("/account/membership");
+  await expect(
+    panel.getByText(/No confirmed RIWAY membership is linked/),
+  ).toBeVisible();
+});
+
 test("courier sandbox shows owner tracking and private waybills", async ({
   page,
 }, testInfo) => {

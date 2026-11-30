@@ -243,8 +243,8 @@
     "id": "M02",
     "proposal_section": "5.2",
     "requirement": "RIWAY identity lookup/link and sponsor/placement reconciliation",
-    "implementation_evidence": "Staff reconcile the existing RIWAY record against the order's frozen sponsor, market and tier",
-    "remaining_work_dependencies": "Private member lookup, verified linking and authoritative placement API contract and credentials",
+    "implementation_evidence": "Staff can record an existing member identity and verified sponsor through a short-lived owner code. Duplicate or conflicting links are blocked. Paid enrolment evidence matches the frozen sponsor, market and tier.",
+    "remaining_work_dependencies": "Approved RIWAY lookup, ownership proof, sponsor placement contract and service credentials. Commercial member eligibility remains separate.",
     "acceptance_criteria": "Lookup, duplicate, timeout and authoritative placement reconciliation",
     "status": "partial",
     "gap_category": "code/external-contract"
@@ -313,8 +313,8 @@
     "id": "D02",
     "proposal_section": "5.3",
     "requirement": "Persistent sponsor through registration/checkout/repeat purchases",
-    "implementation_evidence": "Verified referral survives registration and checkout. The sandbox renewal path reserves and settles against the same recorded sponsor.",
-    "remaining_work_dependencies": "Authoritative RIWAY placement reconciliation and hosted Stripe renewal evidence",
+    "implementation_evidence": "Verified referrals carry through registration, checkout and sandbox renewals. Existing-member verification checks authoritative sponsor evidence against the recorded website introduction and exposes mismatch to the reviewer.",
+    "remaining_work_dependencies": "Authorize RIWAY placement lookup and conflict resolution and verify the hosted result.",
     "acceptance_criteria": "Existing sponsor cannot be overwritten; settled order attribution stable",
     "status": "partial",
     "gap_category": "external-contract/code"
@@ -323,8 +323,8 @@
     "id": "D03",
     "proposal_section": "5.3;5.9",
     "requirement": "Compensation order-volume queued delivery and acknowledgement",
-    "implementation_evidence": "Market outbox, enrolment holds, acknowledgement, retries and reversals. Staff can match a settled refund to verified RIWAY adjustment evidence and prevent duplicate cumulative reversal.",
-    "remaining_work_dependencies": "RIWAY endpoints, authentication, acknowledgement and adjustment contracts and hosted acceptance",
+    "implementation_evidence": "Market-scoped outbox holds and retries, exact refund evidence, verified reconciliation of attempted deliveries and immutable external references. Recovery refuses active leases or mismatched facts.",
+    "remaining_work_dependencies": "RIWAY submission, acknowledgement, reconciliation and adjustment contracts, scoped credentials and hosted acceptance.",
     "acceptance_criteria": "Sandbox duplicate/retry/reversal and RIWAY reconciliation match",
     "status": "partial",
     "gap_category": "code/external-contract"

@@ -42,3 +42,11 @@ The product environment and hosted production database received no migrations or
 - Hosted isolated staging, external uptime/error alerts, protected daily backups and hosted restore, real-device accessibility and performance, load and independent security testing, ten-business-day UAT, role training, operating owners and written launch approval remain open.
 
 See [external dependencies](EXTERNAL-DEPENDENCIES.md) for the accountable functions and specific acceptance inputs. RIWAY's official site still publishes its online-sale restriction. Any commercial state change needs RIWAY's written decision. [RIWAY official site](https://www.riway.com/)
+
+## RIWAY integration follow-up
+
+Existing-member verification now has its own customer request and market reviewer screens. A reviewer must validate the owner's short-lived code and compare the RIWAY identity and sponsor. Conflicting website introductions and member bindings surface for reconciliation. Verification evidence carries no commercial entitlement.
+
+The acknowledgement workspace accepts independently verified RIWAY acceptance after an attempted delivery. It matches the stable reference, currency and frozen total, refuses an active lease or held event, and audits the result once. Provider-driven lookup, enrolment, volume delivery and SSO still require the private RIWAY interface and authorized sandbox credentials.
+
+PostgreSQL passed 59 migrations and 35 rollback suites. The existing 730 unit tests passed. The disposable browser checks verified membership ownership and sponsor mismatch, compensation acknowledgement recovery and the existing order scenarios. See [integration notes](INTEGRATIONS.md) and the [manual sandbox](MANUAL-SANDBOX.md).

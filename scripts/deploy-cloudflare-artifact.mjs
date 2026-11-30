@@ -3,6 +3,12 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { parse } from "jsonc-parser";
+import {
+  releaseEnvironment,
+  releaseTarget,
+  releaseTargetManifest,
+  validateReleaseTargetManifest,
+} from "./cloudflare-release-target.mjs";
 
 // Upload an already verified Linux bundle through Cloudflare's official APIs.
 // Wrangler manages OAuth; credentials stay in memory and are never printed.
@@ -12,18 +18,13 @@ const requireWrangler = createRequire(
 const { hash } = requireWrangler("blake3-wasm");
 const args = process.argv.slice(2);
 const envFlag = args.indexOf("--env");
-const envName = envFlag >= 0 ? args[envFlag + 1] : null;
+const envName = releaseEnvironment(args);
 // The bundle path is the first argument that is not --env or its value.
 const bundleArg = args.find(
   (a, i) => !a.startsWith("--") && (envFlag < 0 || i !== envFlag + 1),
 );
-const base_config = parse(fs.readFileSync("wrangler.jsonc", "utf8"));
-// Named environments replace the Worker name, vars, services and triggers.
-const config = envName
-  ? { ...base_config, ...(base_config.env?.[envName] ?? {}), env: undefined }
-  : base_config;
-if (envName && !base_config.env?.[envName])
-  throw new Error(`Unknown environment "${envName}".`);
+const baseConfig = parse(fs.readFileSync("wrangler.jsonc", "utf8"));
+const config = releaseTarget(baseConfig, envName);
 const root = path.resolve(bundleArg ?? ".cache/cloudflare-linux");
 const account = process.env.CLOUDFLARE_ACCOUNT_ID;
 if (!account || !/^[a-f0-9]{32}$/.test(account))
@@ -31,23 +32,45 @@ if (!account || !/^[a-f0-9]{32}$/.test(account))
 const targets = { "": "riway-platform", staging: "riway-platform-staging" };
 if (config.name !== targets[envName ?? ""])
   throw new Error("Unexpected Worker target.");
-// Staging shares the production database: it must never take live payments.
-if (
-  envName === "staging" &&
-  (config.vars.XENDIT_MODE !== "test" ||
-    config.vars.XENDIT_LIVE_APPROVED !== "false" ||
-    config.vars.STRIPE_LIVE_APPROVED !== "false" ||
-    !String(
-      config.vars.SITE_URL || config.vars.NEXT_PUBLIC_SITE_URL,
-    ).startsWith("https://riway-platform-staging."))
-)
-  throw new Error("Staging must stay in payment test mode on its own address.");
 // Wrangler names the bundled entry after the configured main (custom-worker.ts).
 const workerEntry = path.basename(config.main).replace(/\.[^.]+$/, ".js");
 const workerFile = path.join(root, ".cloudflare-bundle", workerEntry);
 const assetsRoot = path.join(root, ".open-next/assets");
+const targetFile = path.join(root, ".open-next/riway-release.json");
 if (!fs.existsSync(workerFile) || !fs.existsSync(assetsRoot))
   throw new Error("Verified build artifact is missing.");
+if (envName === "staging" || fs.existsSync(targetFile))
+  validateReleaseTargetManifest(
+    fs.existsSync(targetFile)
+      ? JSON.parse(fs.readFileSync(targetFile, "utf8"))
+      : null,
+    releaseTargetManifest(config),
+  );
+if (envName === "staging") {
+  const approvedDatabase = config.vars.NEXT_PUBLIC_SUPABASE_URL;
+  const productionDatabase = baseConfig.vars.NEXT_PUBLIC_SUPABASE_URL;
+  const bundles = [
+    workerFile,
+    ...files(assetsRoot).filter((file) => /\.m?js$/.test(file)),
+  ];
+  let serverPinned = false;
+  let browserPinned = false;
+  for (const file of bundles) {
+    const bytes = fs.readFileSync(file);
+    if (bytes.includes(productionDatabase))
+      throw new Error(
+        "The staging artifact includes the production database URL.",
+      );
+    if (bytes.includes(approvedDatabase)) {
+      if (file === workerFile) serverPinned = true;
+      else browserPinned = true;
+    }
+  }
+  if (!serverPinned || !browserPinned)
+    throw new Error(
+      "The staging server and browser bundle must both use the selected isolated database.",
+    );
+}
 const login = spawnSync(
   process.execPath,
   [

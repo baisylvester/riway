@@ -106,6 +106,9 @@ export async function OrderFulfilmentAdmin({ orderId }: { orderId: string }) {
           </address>
         </div>
         <div className="stack">
+          <Link href={`/admin/billing?order=${orderId}`}>
+            Order billing documents
+          </Link>
           {cancellation?.success && cancellation.data.orderId === orderId && (
             <CancelOrderForm cancellation={cancellation.data} staff />
           )}

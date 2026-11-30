@@ -18,6 +18,11 @@ const r2Origin =
   process.env.R2_ACCOUNT_ID && /^[a-f0-9]{32}$/.test(process.env.R2_ACCOUNT_ID)
     ? `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`
     : "";
+const supabase = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const supabaseOrigin =
+  supabase && /^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(supabase)
+    ? supabase
+    : "";
 // Measurement providers are allowed only when their IDs are set at build time;
 // the scripts themselves still load only after the visitor consents.
 const measurement = measurementCspOrigins(analyticsConfig(process.env));
@@ -32,8 +37,8 @@ const policy = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline' ${process.env.NODE_ENV === "development" ? "'unsafe-eval'" : ""} ${clerkOrigin ? `${clerkOrigin} https://challenges.cloudflare.com https://*.protect.clerk.com` : ""} ${measurement.script.join(" ")}`,
   "style-src 'self' 'unsafe-inline'",
-  `img-src 'self' data: https://static.wixstatic.com https://skiimthwadramxdzhgoy.supabase.co ${r2Origin} ${clerkOrigin ? "https://img.clerk.com" : ""} ${measurement.img.join(" ")}`,
-  `connect-src 'self' https://skiimthwadramxdzhgoy.supabase.co${manualAuthOrigin} ${clerkOrigin ? `${clerkOrigin} https://*.protect.clerk.com:*` : ""} ${measurement.connect.join(" ")}`,
+  `img-src 'self' data: https://static.wixstatic.com ${supabaseOrigin} ${r2Origin} ${clerkOrigin ? "https://img.clerk.com" : ""} ${measurement.img.join(" ")}`,
+  `connect-src 'self' ${supabaseOrigin}${manualAuthOrigin} ${clerkOrigin ? `${clerkOrigin} https://*.protect.clerk.com:*` : ""} ${measurement.connect.join(" ")}`,
   `frame-src 'self' ${clerkOrigin ? "https://challenges.cloudflare.com https://*.protect.clerk.com" : ""}`,
   "worker-src 'self' blob:",
   "font-src 'self'",
@@ -48,7 +53,7 @@ const config: NextConfig = {
   poweredByHeader: false,
   // Distributor photo uploads (up to 3 MB) go through a server action.
   experimental: { serverActions: { bodySizeLimit: "4mb" } },
-  // Approved legacy public URLs (empty until RIWAY supplies the inventory).
+  // Activate the reviewed legacy path mappings only with a release approval.
   async redirects() {
     return nextRedirects();
   },

@@ -32,7 +32,8 @@ beforeEach(() => {
   });
   f.rpc.mockImplementation(async (name: string) => ({
     data:
-      name === "pending_stripe_checkouts"
+      name === "pending_stripe_checkouts" ||
+      name === "claim_test_event_checkout_checks"
         ? []
         : name === "release_expired_reservations"
           ? 2
@@ -66,9 +67,10 @@ describe("configured payment reservation maintenance", () => {
     expect(response.status).toBe(200);
     expect(f.rpc.mock.calls.map((call) => call[0])).toEqual([
       "release_expired_reservations",
+      "claim_test_event_checkout_checks",
       "pending_stripe_checkouts",
     ]);
-    expect(f.rpc).toHaveBeenNthCalledWith(2, "pending_stripe_checkouts", {
+    expect(f.rpc).toHaveBeenNthCalledWith(3, "pending_stripe_checkouts", {
       p_live: false,
     });
     expect(await response.json()).toEqual({
@@ -164,7 +166,9 @@ describe("configured payment reservation maintenance", () => {
                 session_id: null,
               },
             ]
-          : 0,
+          : name === "claim_test_event_checkout_checks"
+            ? []
+            : 0,
       error: null,
     }));
     f.start.mockRejectedValue(Error("private provider failure"));
@@ -172,6 +176,7 @@ describe("configured payment reservation maintenance", () => {
     expect(response.status).toBe(503);
     expect(f.rpc.mock.calls.map((call) => call[0])).toEqual([
       "release_expired_reservations",
+      "claim_test_event_checkout_checks",
       "pending_stripe_checkouts",
       "flag_stripe_reconciliation",
     ]);

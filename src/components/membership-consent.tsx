@@ -1,4 +1,7 @@
+"use client";
+
 import type { MembershipQualification } from "@/lib/membership";
+import { useUi } from "./locale-provider";
 
 export function MembershipConsentFields({
   qualification,
@@ -7,27 +10,37 @@ export function MembershipConsentFields({
   qualification: MembershipQualification;
   sample?: boolean;
 }) {
+  const t = useUi();
   return (
     <fieldset className="stack">
-      <legend>{sample ? "Sample membership" : "Membership enrolment"}</legend>
+      <legend>{t(sample ? "membershipSample" : "membershipEnrolment")}</legend>
       <p>
-        {qualification.packageName} qualifies for {qualification.tierName} with
-        at least {qualification.minimumQuantity} package
-        {qualification.minimumQuantity === 1 ? "" : "s"}.
+        {t(
+          qualification.minimumQuantity === 1
+            ? "membershipQualificationOne"
+            : "membershipQualification",
+          {
+            package: qualification.packageName,
+            tier: qualification.tierName,
+            count: qualification.minimumQuantity,
+          },
+        )}
       </p>
       <p className="small muted">
-        {sample
-          ? "This demonstration does not create a RIWAY member or charge a payment."
-          : "After verified payment, your application awaits confirmation against RIWAY's member records. Member pricing begins only after confirmation."}
+        {t(sample ? "membershipDemoNote" : "membershipQualificationNote")}
       </p>
       <details>
-        <summary>Enrolment Terms · {qualification.termsVersion}</summary>
+        <summary>
+          {t("membershipTerms", { version: qualification.termsVersion })}
+        </summary>
         <p className="small" style={{ whiteSpace: "pre-wrap" }}>
           {qualification.termsText}
         </p>
       </details>
       <details>
-        <summary>Code of Conduct · {qualification.codeVersion}</summary>
+        <summary>
+          {t("membershipConduct", { version: qualification.codeVersion })}
+        </summary>
         <p className="small" style={{ whiteSpace: "pre-wrap" }}>
           {qualification.codeText}
         </p>
@@ -35,9 +48,10 @@ export function MembershipConsentFields({
       <label className="checkbox">
         <input type="checkbox" name="membershipConsent" required />
         <span>
-          {sample ? "I acknowledge the sample" : "I accept the displayed"}{" "}
-          Enrolment Terms ({qualification.termsVersion}) and Code of Conduct (
-          {qualification.codeVersion}).
+          {t(sample ? "membershipAcceptSample" : "membershipAccept", {
+            terms: qualification.termsVersion,
+            conduct: qualification.codeVersion,
+          })}
         </span>
       </label>
     </fieldset>

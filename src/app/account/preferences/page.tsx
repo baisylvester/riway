@@ -1,11 +1,15 @@
 import { z } from "zod";
 import { requireSession } from "@/lib/data";
 import { StaffActionForm } from "@/components/staff-action-form";
+import { marketSchema, markets } from "@/lib/domain";
 import { saveReorderPreference } from "./actions";
 export const metadata = { title: "Communication preferences" };
 export default async function Preferences() {
   const { client } = await requireSession();
-  const { data, error } = await client.rpc("my_reorder_preference");
+  const [{ data, error }, restrictions] = await Promise.all([
+    client.rpc("my_reorder_preference"),
+    client.rpc("my_reminder_restrictions"),
+  ]);
   const result = z
     .object({
       emailEnabled: z.boolean(),
@@ -13,6 +17,10 @@ export default async function Preferences() {
       consentVersion: z.literal("reorder-email-v1"),
     })
     .safeParse(data);
+  const restrictedMarkets = marketSchema
+    .array()
+    .max(3)
+    .safeParse(restrictions.data);
   return (
     <div className="stack">
       <h2>Communication preferences</h2>
@@ -41,6 +49,20 @@ export default async function Preferences() {
             emails here or through their unsubscribe link.
           </label>
         </StaffActionForm>
+      )}
+      {restrictedMarkets.success && restrictedMarkets.data.length > 0 && (
+        <p className="notice">
+          Optional reminders are paused by a privacy restriction in{" "}
+          {restrictedMarkets.data
+            .map((market) => markets[market].name)
+            .join(", ")}
+          .
+        </p>
+      )}
+      {(!restrictedMarkets.success || restrictions.error) && (
+        <p className="small muted">
+          Privacy restriction status is temporarily unavailable.
+        </p>
       )}
       <p className="small muted">
         SMS and messaging reminders are not available until those delivery

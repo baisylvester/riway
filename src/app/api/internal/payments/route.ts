@@ -1,6 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { failure } from "@/lib/http";
+import { runStripeTestReplenishment } from "@/services/stripe-replenishment";
+import { checkPendingStripeTestEventTickets } from "@/services/stripe-test-event-tickets";
 import {
   paymentClients,
   reconcileStripeSession,
@@ -55,8 +57,32 @@ export async function POST(request: Request) {
   let checked = 0,
     failed = 0,
     abandoned = 0;
+  let testRenewals;
+  let testTickets;
   const minute = Math.floor(Date.now() / 60000);
   if (stripe) {
+    try {
+      testRenewals = await runStripeTestReplenishment(stripe);
+      failed += testRenewals?.failed ?? 0;
+    } catch {
+      failed++;
+      console.error(
+        JSON.stringify({
+          event: "stripe_test_renewal_reconciliation_unavailable",
+        }),
+      );
+    }
+    try {
+      testTickets = await checkPendingStripeTestEventTickets(stripe);
+      failed += testTickets?.failed ?? 0;
+    } catch {
+      failed++;
+      console.error(
+        JSON.stringify({
+          event: "stripe_test_ticket_reconciliation_unavailable",
+        }),
+      );
+    }
     const batch = await stripe.database.rpc("pending_stripe_checkouts", {
       p_live: stripe.config.livemode,
     });
@@ -133,7 +159,14 @@ export async function POST(request: Request) {
     abandoned = released.data;
   }
   return NextResponse.json(
-    { expired, ...(xendit ? { abandoned } : {}), checked, failed },
+    {
+      expired,
+      ...(xendit ? { abandoned } : {}),
+      ...(testRenewals ? { testRenewals } : {}),
+      ...(testTickets ? { testTickets } : {}),
+      checked,
+      failed,
+    },
     { status: failed ? 503 : 200, headers: { "Cache-Control": "no-store" } },
   );
 }

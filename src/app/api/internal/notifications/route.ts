@@ -109,7 +109,14 @@ export async function POST(request: Request) {
       });
       if (authorized.error)
         throw new Error("Notification authorization unavailable");
-      if (authorized.data !== true) {
+      const sandboxNoticeEnabled =
+        job.kind === "test_renewal_payment_failed"
+          ? process.env.REPLENISHMENT_STRIPE_TEST_FAILURE_NOTICES === "true"
+          : job.kind === "test_event_ticket_paid" ||
+              job.kind === "test_event_ticket_refunded"
+            ? process.env.EVENT_TICKETS_STRIPE_TEST_NOTICES === "true"
+            : true;
+      if (authorized.data !== true || !sandboxNoticeEnabled) {
         const result = await client.rpc("finish_notification", {
           job: job.id,
           token: job.lease,
@@ -160,6 +167,30 @@ export async function POST(request: Request) {
           tenantId: job.tenant_id,
           context: job.context,
         } as Notification);
+        if (
+          job.kind === "reorder_reminder" ||
+          job.kind === "replenishment_reminder" ||
+          job.kind === "test_renewal_payment_failed" ||
+          job.kind === "test_event_ticket_paid" ||
+          job.kind === "test_event_ticket_refunded"
+        ) {
+          const stillAuthorized = await client.rpc("notification_authorized", {
+            job: job.id,
+            token: job.lease,
+          });
+          if (stillAuthorized.error)
+            throw new Error("Reminder authorization unavailable");
+          if (stillAuthorized.data !== true) {
+            const result = await client.rpc("finish_notification", {
+              job: job.id,
+              token: job.lease,
+              result: "suppressed",
+              reference: null,
+            });
+            if (result.error || result.data !== true) failed++;
+            continue;
+          }
+        }
         const result = await provider.send({
           to: [to],
           idempotencyKey: `notification/${job.id}`,

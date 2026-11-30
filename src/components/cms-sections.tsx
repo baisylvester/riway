@@ -8,6 +8,7 @@ export function CmsSections({ sections }: { sections: CmsSection[] }) {
       {sections.map((s) => (
         <section
           className="section page-section page-prose"
+          id={s.key}
           key={s.key}
           data-cms-section={s.key}
           lang={s.locale ?? "en"}

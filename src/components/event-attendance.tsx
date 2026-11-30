@@ -9,9 +9,11 @@ import type { eventAttendanceSchema } from "@/lib/event-attendance";
 export function EventAttendees({
   data,
   staff = false,
+  paid = false,
 }: {
   data: z.infer<typeof eventAttendanceSchema>;
   staff?: boolean;
+  paid?: boolean;
 }) {
   return (
     <div className="stack">
@@ -47,7 +49,7 @@ export function EventAttendees({
             {a.checkedInAt ? " · Checked in" : ""}
           </p>
           <p>Registration reference: {a.id}</p>
-          {a.status === "registered" && !a.checkedInAt && (
+          {a.status === "registered" && !a.checkedInAt && (staff || !paid) && (
             <StaffActionForm
               action={changeEventAttendance}
               submit={staff ? "Check in attendee" : "Cancel registration"}

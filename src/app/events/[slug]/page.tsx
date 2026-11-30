@@ -4,6 +4,9 @@ import { eventAttendanceSchema } from "@/lib/event-attendance";
 import { EventAttendees } from "@/components/event-attendance";
 import { EventRegistration } from "@/components/forms";
 import { eventZones, formatEventDate, formatEventTime } from "@/lib/events";
+import { testTicketView } from "@/lib/test-event-tickets";
+import { stripeTestEventTicketCheckoutEnabled } from "@/services/stripe-test-event-tickets";
+import { BuyerTestTickets } from "@/components/test-event-tickets";
 export default async function Event({
   params,
 }: {
@@ -19,17 +22,15 @@ export default async function Event({
       (!entry.market || entry.market === market),
   );
   if (!e) notFound();
-  const { client, user } = await session();
-  const attendance = user
-    ? eventAttendanceSchema.safeParse(
-        (
-          await client.rpc("event_attendance", {
-            p_event: e.id,
-            p_staff: false,
-          })
-        ).data,
-      )
-    : null;
+  const { client, user, contactVerified } = await session();
+  const [attendance, ticketResult] = await Promise.all([
+    user
+      ? client.rpc("event_attendance", { p_event: e.id, p_staff: false })
+      : null,
+    client.rpc("test_event_ticket_view", { p_event: e.id }),
+  ]);
+  const parsedAttendance = eventAttendanceSchema.safeParse(attendance?.data);
+  const tickets = testTicketView.safeParse(ticketResult.data);
   const dated = e.starts_at && Number.isFinite(Date.parse(e.starts_at));
   return (
     <section className="section page-prose page-section">
@@ -57,8 +58,19 @@ export default async function Event({
         · {e.location}
       </p>
       <div className="content-body">{e.body}</div>
-      {attendance?.success && <EventAttendees data={attendance.data} />}
-      {e.starts_at && new Date(e.starts_at) > new Date() ? (
+      {parsedAttendance.success && (
+        <EventAttendees data={parsedAttendance.data} paid={tickets.success} />
+      )}
+      {tickets.success ? (
+        <BuyerTestTickets
+          event={e.id}
+          slug={e.slug}
+          tickets={tickets.data}
+          signedIn={!!user}
+          verifiedContact={contactVerified}
+          canPay={stripeTestEventTicketCheckoutEnabled()}
+        />
+      ) : e.starts_at && new Date(e.starts_at) > new Date() ? (
         <EventRegistration id={e.id} />
       ) : (
         <div className="notice">Registration is closed.</div>

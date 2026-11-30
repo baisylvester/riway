@@ -1,4 +1,14 @@
-# RIWAY proposal implementation handover — 26 November 2026
+# RIWAY proposal implementation evidence
+
+## Proposal gap implementation — 30 November 2026
+
+The current review branch is `feat/riway-proposal-gaps-20261130`, based on GitHub `main` at `6f3527023c767db1352e126eed3e1a240b351103`. The [gap assessment](PROPOSAL-GAPS.md) records the baseline, new implementation and outstanding approvals. This increment adds candidate transaction translations, approval-gated legacy redirects, privacy reminder restrictions, private billing documents, RIWAY refund evidence, Stripe sandbox renewals and event tickets, staging separation, market-scoped monitoring and encrypted backup and restore.
+
+On the disposable test environment, 726 unit tests and the production Webpack build passed with Node 24.22.3. A fresh PostgreSQL run passed 55 migrations and 33 rollback suites. Eight parallel paid ticket requests held two seats, refused six and created zero unpaid registrations. The four manual browser scenarios passed, including renewal success/decline and ticket seat holds/payment/refund. The encrypted restore rejected a changed archive and verified restored rows and access controls.
+
+The candidate's hosted RIWAY membership and compensation, Stripe and courier account acceptance, authorized sender delivery and independent release checks are separate milestones. See [external dependencies](EXTERNAL-DEPENDENCIES.md).
+
+## Previous handover — 26 November 2026
 
 This candidate adds working customer, distributor and staff workflows to the latest merged application. It does **not** complete proposal BAI-RWY-2026-001 or establish production readiness. See the 100-row `PROPOSAL-MATRIX.md` for every requirement and `EXTERNAL-DEPENDENCIES.md` for the remaining code and inputs. No hosted migration, provider configuration, payment activation or commercial launch was performed for this candidate.
 

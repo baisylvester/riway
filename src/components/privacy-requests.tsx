@@ -9,6 +9,7 @@ import {
 import {
   PrivacyMessageForm,
   PrivacyReviewForm,
+  PrivacyReminderRestrictionForm,
   PrivacyWithdrawForm,
 } from "./privacy-request-forms";
 
@@ -73,6 +74,13 @@ export function PrivacyRequestDetail({
   staff?: boolean;
   href: string;
 }) {
+  const reminder = request.reminderRestriction;
+  const canUpdateReminder =
+    staff &&
+    request.identityVerified &&
+    reminder &&
+    (reminder.appliedByThisCase ||
+      (!reminder.active && request.status === "in_review"));
   return (
     <div className="stack" style={{ overflowWrap: "anywhere" }}>
       <h2>{privacyKinds[request.kind]}</h2>
@@ -91,6 +99,21 @@ export function PrivacyRequestDetail({
           case owner's authorized market privacy team can review this request;
           staff cannot review their own requests.
         </p>
+      )}
+      {reminder?.active && (
+        <p className="notice">
+          Optional reorder and replenishment email is restricted in{" "}
+          {request.market}.
+          {staff &&
+            !reminder.appliedByThisCase &&
+            " This restriction is managed through another case."}
+        </p>
+      )}
+      {canUpdateReminder && (
+        <PrivacyReminderRestrictionForm
+          request={request}
+          release={reminder.appliedByThisCase}
+        />
       )}
       <section className="panel stack">
         <h3>Conversation and progress</h3>

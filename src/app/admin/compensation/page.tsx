@@ -6,6 +6,7 @@ import {
 } from "@/lib/compensation-sync";
 import { CompensationRetryForm } from "@/components/compensation-retry-form";
 import { compensationAdapter } from "@/services/compensation";
+import Link from "@/components/localized-link";
 
 export const metadata = { title: "RIWAY volume sync" };
 
@@ -22,12 +23,17 @@ export default async function CompensationSync() {
   return (
     <>
       <h1>RIWAY volume sync</h1>
+      <p>
+        <Link href="/admin/compensation/refunds">
+          Review settled refunds against RIWAY
+        </Link>
+      </p>
       <p className="muted">
         Each paid order queues its order facts for RIWAY&apos;s compensation
         system. A fully refunded order or supported paid-order cancellation
-        queues a full reversal. Partial refunds require separate RIWAY
-        adjustment and reconciliation; automatic partial adjustments are
-        unavailable. RIWAY calculates and pays all bonuses; this site does not.
+        queues a full reversal. The refund evidence workspace records
+        adjustments confirmed in RIWAY and holds a later full reversal for final
+        reconciliation. RIWAY calculates and pays all bonuses.
       </p>
       {!enabled && (
         <p className="notice">

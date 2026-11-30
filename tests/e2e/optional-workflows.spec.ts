@@ -686,6 +686,176 @@ test("communication consent saves and personal export stays in the current accou
   expect(data.subjectId).toBe(users.customer);
   expect(JSON.stringify(data)).not.toContain("reviewer@example.invalid");
 });
+test("privacy staff can apply and release an approved market reminder restriction", async ({
+  page,
+  context,
+  browser,
+}) => {
+  const owner =
+    test.info().project.name === "mobile" ? "memberMobile" : "memberDesktop";
+  await identity(context, owner);
+  await page.goto("/account/privacy");
+  await page.getByLabel("Request type").selectOption("restriction");
+  await page
+    .getByLabel("How can we help?")
+    .fill(
+      "Please restrict optional reorder and replenishment reminders in my market.",
+    );
+  await page.getByRole("button", { name: "Submit request" }).click();
+  const request = page.getByRole("link", {
+    name: "Open request →",
+    exact: true,
+  });
+  await expect(request).toBeVisible();
+  const caseId = (await request.getAttribute("href"))!.split("/").at(-1);
+
+  const staffContext = await browser.newContext();
+  try {
+    await identity(staffContext, "reviewer");
+    const staff = await staffContext.newPage();
+    await staff.goto(`/admin/privacy/${caseId}`);
+    await staff
+      .getByLabel("Identity-verification reference")
+      .fill("SYNTHETIC-VERIFY");
+    await staff
+      .getByLabel("Message to the account holder")
+      .fill("Your identity was verified for this optional reminder request.");
+    await staff.getByRole("button", { name: "Save review" }).click();
+    const apply = staff.locator("form").filter({
+      has: staff.getByRole("heading", { name: "Apply reminder restriction" }),
+    });
+    await apply.getByLabel("Approval reference").fill("SYNTHETIC-APPROVAL");
+    await apply
+      .getByLabel("Message to the account holder")
+      .fill(
+        "We approved and applied your reminder restriction for this market.",
+      );
+    await apply.getByRole("checkbox").check();
+    await apply
+      .getByRole("button", { name: "Apply reminder restriction" })
+      .click();
+    const release = staff.locator("form").filter({
+      has: staff.getByRole("heading", {
+        name: "Release reminder restriction",
+      }),
+    });
+    await expect(release).toBeVisible();
+    await page.goto("/account/preferences");
+    const restricted = page.getByText(
+      "Optional reminders are paused by a privacy restriction in Philippines.",
+      { exact: true },
+    );
+    await expect(restricted).toBeVisible();
+    await release.getByLabel("Approval reference").fill("SYNTHETIC-RELEASE");
+    await release
+      .getByLabel("Message to the account holder")
+      .fill("We approved release of your optional reminder restriction.");
+    await release.getByRole("checkbox").check();
+    await release
+      .getByRole("button", { name: "Release reminder restriction" })
+      .click();
+    await expect(apply).toBeVisible();
+    await page.reload();
+    await expect(restricted).toHaveCount(0);
+  } finally {
+    await staffContext.close();
+  }
+});
+
+test("an approved billing attachment is available only to the order owner and scoped staff", async ({
+  page,
+  context,
+  browser,
+}) => {
+  const project = test.info().project.name;
+  await identity(
+    context,
+    project === "mobile" ? "memberMobile" : "memberDesktop",
+  );
+  await page.goto("/account/membership");
+  const purchase = page.getByRole("article").filter({
+    has: page.getByRole("heading", { name: "Synthetic membership package" }),
+  });
+  const order = (await purchase.getByRole("link").getAttribute("href"))!
+    .split("/")
+    .at(-1);
+  expect(order).toBeTruthy();
+  const number = `QA-INVOICE-${project}`;
+  const pdf = Buffer.from(
+    "%PDF-1.4\nSynthetic browser attachment fixture\n%%EOF\n",
+  );
+  const staffContext = await browser.newContext();
+  const otherContext = await browser.newContext();
+  try {
+    await identity(staffContext, "reviewer");
+    const staff = await staffContext.newPage();
+    await staff.goto(`/admin/billing?order=${order}`);
+    await staff
+      .getByText("Record an issued invoice or receipt", { exact: true })
+      .filter({ visible: true })
+      .click();
+    await staff.getByLabel("Issuer", { exact: true }).fill("Synthetic finance");
+    await staff.getByLabel("Issued document number").fill(number);
+    await staff
+      .getByLabel("Issue date")
+      .fill(new Date().toISOString().slice(0, 10));
+    await staff.getByLabel("Document total", { exact: true }).fill("5.00");
+    await staff.getByLabel("Tax included in document total").fill("0.00");
+    await staff
+      .getByLabel("Finance approval reference")
+      .fill("SYNTHETIC-FINANCE");
+    await staff.getByLabel("Issued PDF", { exact: true }).setInputFiles({
+      name: "synthetic-invoice.pdf",
+      mimeType: "application/pdf",
+      buffer: pdf,
+    });
+    await staff
+      .getByRole("checkbox", { name: /I reviewed the issued PDF/ })
+      .check();
+    await staff
+      .getByRole("button", { name: "Publish approved invoice or receipt" })
+      .click();
+    await expect(
+      staff.getByRole("heading", { name: `Invoice ${number}` }),
+    ).toBeVisible();
+
+    await page.goto(`/account/orders/${order}`);
+    const download = page.getByRole("link", {
+      name: `Download invoice ${number} PDF`,
+    });
+    await expect(download).toBeVisible();
+    const href = (await download.getAttribute("href"))!;
+    const response = await context.request.get(href);
+    expect(response.status()).toBe(200);
+    expect(response.headers()["cache-control"]).toBe("private, no-store");
+    expect(response.headers()["content-disposition"]).toMatch(/^attachment;/);
+    expect(await response.body()).toEqual(pdf);
+    await identity(otherContext, "distributor");
+    expect((await otherContext.request.get(href)).status()).toBe(404);
+    expect(
+      (await otherContext.request.get(href + "?view=staff")).status(),
+    ).toBe(404);
+
+    const row = staff
+      .getByRole("article")
+      .filter({ hasText: `Invoice ${number}` });
+    await row.getByText("Withdraw customer access", { exact: true }).click();
+    await row
+      .getByLabel("Withdrawal approval reference")
+      .fill("SYNTHETIC-CORRECTION");
+    await row.getByRole("checkbox").check();
+    await row.getByRole("button", { name: "Withdraw publication" }).click();
+    await expect(
+      row.getByText("Customer access withdrawn", { exact: false }),
+    ).toBeVisible();
+    expect((await context.request.get(href)).status()).toBe(404);
+    expect(
+      (await staffContext.request.get(href + "?view=staff")).status(),
+    ).toBe(200);
+  } finally {
+    await Promise.all([staffContext.close(), otherContext.close()]);
+  }
+});
 test("assistant hands health questions to support and refuses another account's order", async ({
   page,
   context,

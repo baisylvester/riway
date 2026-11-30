@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { jsonLdScript, productJsonLd } from "@/lib/structured-data";
 import {
+  approvedLegacyRedirects,
   legacyRedirects,
   nextRedirects,
   validateLegacyRedirects,
@@ -81,9 +82,14 @@ describe("product JSON-LD", () => {
 });
 
 describe("legacy redirect map", () => {
-  it("ships empty until RIWAY supplies the URL inventory, and is valid", () => {
-    expect(legacyRedirects).toEqual([]);
-    expect(nextRedirects()).toEqual([]);
+  it("keeps verified source mappings staged until RIWAY records release approval", () => {
+    expect(approvedLegacyRedirects({})).toEqual([]);
+    expect(
+      approvedLegacyRedirects({
+        LEGACY_REDIRECTS_APPROVAL_REFERENCE: "TEST-REVIEW",
+      }),
+    ).toEqual(legacyRedirects);
+    expect(validateLegacyRedirects(legacyRedirects)).toEqual([]);
   });
 
   it("produces permanent same-site redirects", () => {
@@ -101,6 +107,10 @@ describe("legacy redirect map", () => {
       { source: "/admin/old", destination: "/shop" },
       { source: "/api/x", destination: "/shop" },
       { source: "/old?x=1", destination: "/shop" },
+      { source: "/old/../admin", destination: "/shop" },
+      { source: "//old", destination: "/shop" },
+      { source: "/old", destination: "/%2Felsewhere" },
+      { source: "/old", destination: "/about/../admin" },
       { source: "old", destination: "/shop" },
       { source: "/shop", destination: "/shop/" },
     ];

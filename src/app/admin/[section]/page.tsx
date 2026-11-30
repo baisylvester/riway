@@ -405,6 +405,11 @@ export default async function AdminSection({
     return (
       <>
         <h1>Launch readiness</h1>
+        <p>
+          <Link href="/admin/monitoring">
+            View scheduled workers and market queues
+          </Link>
+        </p>
         <div className="notice">
           This application is under development. It is not approved for
           commercial launch.
@@ -436,8 +441,8 @@ export default async function AdminSection({
             "Courier rates, labels and tracking",
             "Transactional email and SMS",
             "Legal terms and market-specific product approvals",
-            "Monitoring, backup restore and penetration test",
-            "GitHub repository and Vercel deployment",
+            "Monitoring alert delivery, backup restore and penetration test",
+            "Isolated staging and Cloudflare release acceptance",
           ].map((t) => (
             <div className="panel" key={t}>
               <h3>{t}</h3>

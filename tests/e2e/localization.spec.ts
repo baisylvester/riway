@@ -122,7 +122,9 @@ test("CMS selects published translations and marks English fallback while hiding
   page,
 }) => {
   await page.goto("/fil/support");
-  const translated = page.locator('[data-cms-section="support-contacts"]');
+  const translated = page.locator(
+    '[data-cms-section="support-contacts"]:visible',
+  );
   await expect(translated).toHaveAttribute("lang", "fil");
   await expect(
     translated.getByRole("heading", {
@@ -131,7 +133,9 @@ test("CMS selects published translations and marks English fallback while hiding
     }),
   ).toBeVisible();
   await page.goto("/ms/support");
-  const fallback = page.locator('[data-cms-section="support-contacts"]');
+  const fallback = page.locator(
+    '[data-cms-section="support-contacts"]:visible',
+  );
   await expect(fallback).toHaveAttribute("lang", "en");
   await expect(
     fallback.getByRole("heading", {
@@ -200,6 +204,12 @@ test("localized private URLs keep authentication and reject API/staff aliases an
 }) => {
   await page.goto("/fil/account/orders");
   await expect(page).toHaveURL(/\/fil\/auth\/login$/);
+  await expect(
+    page.getByRole("heading", { name: "Maligayang pagbabalik." }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Nakalimutan ang password?" }),
+  ).toHaveAttribute("href", "/fil/auth/reset");
   for (const path of [
     "/fil/api/account/export",
     "/fil/admin/returns",
@@ -210,6 +220,28 @@ test("localized private URLs keep authentication and reject API/staff aliases an
     headers: { "x-riway-locale": "fil", "x-riway-path": "/admin" },
   });
   expect(await plain.text()).toContain('<html lang="en"');
+});
+test("guest checkout localizes controls, legal links and the signed-out review response", async ({
+  page,
+}) => {
+  await page.goto("/zh-CN/shop/synthetic-qualifier-desktop");
+  await page
+    .getByRole("button", { name: "加入购物袋以供查看", exact: true })
+    .click();
+  await page.goto("/zh-CN/checkout");
+  await expect(
+    page.getByRole("heading", { name: "确认结账信息。", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "以访客身份继续", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "隐私声明", exact: true }),
+  ).toHaveAttribute("href", "/zh-CN/legal/privacy");
+  await page.getByRole("button", { name: "查看当前合计", exact: true }).click();
+  await expect(page.locator("form.two-column").getByRole("status")).toHaveText(
+    "请登录后查看当前价格。",
+  );
 });
 test("only reviewed complete translations enter sitemap and hreflang", async ({
   page,
@@ -235,6 +267,19 @@ test("only reviewed complete translations enter sitemap and hreflang", async ({
   expect(sitemap).toContain("/fil/shop");
   expect(sitemap).not.toContain("/ms/shop");
   expect(sitemap).not.toContain("/fil/account");
+});
+
+test("reviewed legacy corporate paths preserve the exact same-site redirect", async ({
+  page,
+}) => {
+  const result = await page.request.get("/riway-foundation", {
+    maxRedirects: 0,
+  });
+  expect(result.status()).toBe(308);
+  const target = new URL(result.headers().location, result.url());
+  expect(target.pathname + target.hash).toBe("/about#about-foundation");
+  expect(target.origin).toBe(new URL(result.url()).origin);
+  expect((await page.request.get("/about")).status()).toBe(200);
 });
 test("authenticated account actions and navigation work on localized URLs", async ({
   page,
@@ -263,7 +308,7 @@ test("authenticated account actions and navigation work on localized URLs", asyn
   await expect(
     page.getByText("Reorder email preference saved.", { exact: true }),
   ).toBeVisible();
-  const orders = page.getByRole("link", { name: "Orders", exact: true });
+  const orders = page.getByRole("link", { name: "Mga order", exact: true });
   await expect(orders).toHaveAttribute("href", "/fil/account/orders");
   await orders.click();
   await expect(page).toHaveURL(/\/fil\/account\/orders$/);

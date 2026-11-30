@@ -1,6 +1,9 @@
 import Link from "@/components/localized-link";
 import { StaffActionForm } from "@/components/staff-action-form";
 import { CheckoutQuote } from "@/components/checkout-quote";
+import { ReplenishmentMandate } from "@/components/replenishment-mandate";
+import { myTestMandateSchema } from "@/lib/replenishment-mandates";
+import { stripeTestMandateConfiguration } from "@/services/stripe-replenishment";
 import { requireSession } from "@/lib/data";
 import {
   replenishmentMessage,
@@ -20,16 +23,28 @@ const date = new Intl.DateTimeFormat("en", {
 export default async function Replenishment({
   searchParams,
 }: {
-  searchParams: Promise<{ start?: string; review?: string }>;
+  searchParams: Promise<{
+    start?: string;
+    review?: string;
+    testSetup?: string;
+  }>;
 }) {
-  const { start, review } = await searchParams;
+  const { start, review, testSetup } = await searchParams;
   const { client } = await requireSession();
-  const [schedules, eligible] = await Promise.all([
+  const [schedules, eligible, mandateResult] = await Promise.all([
     client.rpc("my_replenishment_schedules"),
     z.uuid().safeParse(start).success
       ? client.rpc("replenishment_options", { p_order: start })
       : Promise.resolve({ data: null }),
+    client.rpc("my_test_replenishment_mandates"),
   ]);
+  const mandates = myTestMandateSchema
+    .array()
+    .max(100)
+    .safeParse(mandateResult.data);
+  const sandboxSetupAvailable =
+    !!stripeTestMandateConfiguration() ||
+    process.env.RIWAY_MANUAL_SANDBOX === "1";
   const entries = replenishmentSchedules.safeParse(schedules.data);
   const option = replenishmentOption.safeParse(eligible.data);
   const selected = entries.data?.find((item) => item.id === review);
@@ -48,6 +63,18 @@ export default async function Replenishment({
         Choose when to reorder an eligible product. Review the price and pay for
         each order when it is due.
       </p>
+      {testSetup === "returned" && (
+        <p className="notice">
+          Stripe must confirm your sandbox payment method. Check the status on
+          your schedule.
+        </p>
+      )}
+      {testSetup === "cancelled" && (
+        <p className="notice">
+          Sandbox setup was closed. You can resume or revoke the pending
+          authorization.
+        </p>
+      )}
       {option.success ? (
         <article className="panel stack">
           <h3>Schedule {option.data.product}</h3>
@@ -84,6 +111,9 @@ export default async function Replenishment({
         </p>
       )}
       {entries.data?.map((item) => {
+        const mandate = mandates.data?.find(
+          (entry) => entry.scheduleId === item.id,
+        );
         const pending = item.orderStatus === "awaiting_payment";
         const needsReview =
           item.orderStatus === "cancelled" && item.paymentStatus === "paid";
@@ -163,6 +193,17 @@ export default async function Replenishment({
                   ? replenishmentMessage(response.error)
                   : "This renewal could not be quoted."}
               </p>
+            )}
+            {mandate && (
+              <ReplenishmentMandate
+                entry={mandate}
+                revision={item.revision}
+                canStart={
+                  sandboxSetupAvailable &&
+                  item.state === "active" &&
+                  !item.withdrawn
+                }
+              />
             )}
             {item.state !== "cancelled" && (
               <StaffActionForm action={changeSchedule} submit="Update schedule">

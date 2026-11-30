@@ -1,13 +1,19 @@
 import { AuthPanel } from "@/components/auth-panel";
-export const metadata = { title: "Create your account" };
+import { Ui } from "@/components/locale-provider";
+import { localizedTitle } from "@/lib/locale-server";
+export const generateMetadata = () =>
+  localizedTitle("Create your account", "authCreate");
 export default function Register() {
   return (
     <section className="auth-container">
-      <span className="eyebrow">BEGIN YOUR JOURNEY</span>
-      <h1>A new connection.</h1>
+      <span className="eyebrow">
+        <Ui id="authRegisterEyebrow" />
+      </span>
+      <h1>
+        <Ui id="authRegisterTitle" />
+      </h1>
       <p className="muted">
-        Create your website account. Existing RIWAY membership will require
-        verification.
+        <Ui id="authRegisterText" />
       </p>
       <AuthPanel mode="register" />
     </section>

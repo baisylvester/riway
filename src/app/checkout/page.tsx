@@ -7,7 +7,10 @@ import { Checkout } from "@/components/checkout";
 import { stripeReadiness } from "@/lib/stripe-config";
 import { xenditReadiness } from "@/lib/xendit-config";
 import { eligibleChannels } from "@/lib/xendit-channels";
-export const metadata = { title: "Checkout review" };
+import { Ui } from "@/components/locale-provider";
+import { localizedTitle } from "@/lib/locale-server";
+export const generateMetadata = () =>
+  localizedTitle("Checkout review", "checkoutTitle");
 export default async function CheckoutPage() {
   const market = await currentMarket();
   const { user } = await session();
@@ -42,8 +45,12 @@ export default async function CheckoutPage() {
   }
   return (
     <section className="section page-section">
-      <span className="eyebrow">A CONSIDERED NEXT STEP</span>
-      <h1>Checkout review.</h1>
+      <span className="eyebrow">
+        <Ui id="checkoutEyebrow" />
+      </span>
+      <h1>
+        <Ui id="checkoutTitle" />
+      </h1>
       {!user && authProvider() === "supabase" && <GuestCheckout />}
       <Checkout
         market={market}

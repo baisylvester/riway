@@ -4,6 +4,7 @@ import { useActionState } from "react";
 import {
   submitPrivacyRequest,
   updatePrivacyRequest,
+  updatePrivacyReminderRestriction,
 } from "@/app/account/privacy/actions";
 import { markets, type Market } from "@/lib/domain";
 import {
@@ -189,6 +190,60 @@ export function PrivacyReviewForm({ request }: { request: PrivacyDetail }) {
       </p>
       <button className="button" disabled={pending}>
         {pending ? "Saving…" : "Save review"}
+      </button>
+      <p role="status">{state.message}</p>
+    </form>
+  );
+}
+
+export function PrivacyReminderRestrictionForm({
+  request,
+  release,
+}: {
+  request: PrivacyDetail;
+  release: boolean;
+}) {
+  const [state, action, pending] = useActionState(
+    updatePrivacyReminderRestriction,
+    { message: "" },
+  );
+  const label = release
+    ? "Release reminder restriction"
+    : "Apply reminder restriction";
+  return (
+    <form action={action} className="panel stack" aria-busy={pending}>
+      <RequestFields
+        request={request}
+        operation={release ? "release" : "apply"}
+      />
+      <h3>{label}</h3>
+      <p>
+        {release
+          ? "Future reminders can resume if the customer is still opted in. Earlier reminders will not be replayed."
+          : "Pause optional reorder and replenishment email in this market. The customer's communication preference and transactional notices remain in place."}
+      </p>
+      <label>
+        Approval reference
+        <input name="approval" required minLength={3} maxLength={120} />
+      </label>
+      <label>
+        Message to the account holder
+        <textarea
+          name="message"
+          required
+          minLength={10}
+          maxLength={2000}
+          rows={4}
+        />
+      </label>
+      <label className="checkbox">
+        <input type="checkbox" name="confirmed" required />
+        <span>
+          I confirm this action was approved for this case and market.
+        </span>
+      </label>
+      <button className="button" disabled={pending}>
+        {pending ? "Saving…" : label}
       </button>
       <p role="status">{state.message}</p>
     </form>

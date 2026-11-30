@@ -47,14 +47,18 @@ export const replenishmentRuleList = z.object({
   ),
 });
 
-export function replenishmentMessage(error: { code: string; message: string }) {
-  if (error.code === "40001")
+export function replenishmentMessage(error?: {
+  code: string;
+  message: string;
+}) {
+  if (error?.code === "40001")
     return "The schedule, quote or terms changed. Reload and review again.";
-  if (error.code === "42501")
+  if (error?.code === "42501")
     return "You do not have access to this schedule or market.";
-  if (error.code === "23505")
+  if (error?.code === "23505")
     return "An active schedule or policy already exists for this product.";
   if (
+    error &&
     [
       "This order is not eligible for a schedule",
       "Resolve the open renewal order before skipping",

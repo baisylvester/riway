@@ -1,8 +1,10 @@
 import { AuthPanel } from "@/components/auth-panel";
+import { Ui } from "@/components/locale-provider";
 import { currentMarket, session } from "@/lib/data";
-import { replenishmentSignInTarget } from "@/lib/locales";
+import { localizedHref, replenishmentSignInTarget } from "@/lib/locales";
+import { currentLocale, localizedTitle } from "@/lib/locale-server";
 import { redirect } from "next/navigation";
-export const metadata = { title: "Sign in" };
+export const generateMetadata = () => localizedTitle("Sign in", "authSignIn");
 export default async function Login({
   searchParams,
 }: {
@@ -14,16 +16,22 @@ export default async function Login({
     typeof params.next === "string"
       ? replenishmentSignInTarget(params.next, await currentMarket())
       : undefined;
-  if (user) redirect(target ?? "/account");
+  if (user)
+    redirect(target ?? localizedHref("/account", await currentLocale()));
   return (
     <section className="auth-container">
-      <span className="eyebrow">YOUR RIWAY ACCOUNT</span>
-      <h1>Welcome back.</h1>
-      <p className="muted">Sign in to continue your journey.</p>
+      <span className="eyebrow">
+        <Ui id="authEyebrow" />
+      </span>
+      <h1>
+        <Ui id="authWelcome" />
+      </h1>
+      <p className="muted">
+        <Ui id="authWelcomeText" />
+      </p>
       {params.error === "confirmation" && (
         <p className="notice" role="alert">
-          The confirmation or password-reset link could not be verified. Request
-          a new link and open it in the same browser.
+          <Ui id="authConfirmationError" />
         </p>
       )}
       <AuthPanel signInTarget={target} />

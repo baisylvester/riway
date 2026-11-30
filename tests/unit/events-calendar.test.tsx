@@ -15,9 +15,15 @@ import {
 const mocks = vi.hoisted(() => ({
   content: vi.fn(),
   currentMarket: vi.fn(),
-  session: vi.fn(async () => ({ user: null })),
+  session: vi.fn(async () => ({
+    user: null,
+    client: { rpc: vi.fn(async () => ({ data: null })) },
+  })),
 }));
 vi.mock("../../src/lib/data", () => mocks);
+vi.mock("@/services/stripe-test-event-tickets", () => ({
+  stripeTestEventTicketCheckoutEnabled: () => false,
+}));
 vi.mock("next/navigation", () => ({
   notFound: () => {
     throw Error("NOT_FOUND");

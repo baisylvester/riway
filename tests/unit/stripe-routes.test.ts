@@ -163,8 +163,27 @@ describe("checkout authority boundaries", () => {
       orderId,
       userId,
       f.clients.mock.results[0].value,
+      "standard",
     );
     expect(r.headers.get("cache-control")).toBe("no-store");
+  });
+  it("requires a configured Singapore PayNow test option before reserving stock", async () => {
+    const payment = { gateway: "stripe", method: "paynow" };
+    expect((await checkout(request({ ...input, payment }))).status).toBe(409);
+    const sg = {
+      ...input,
+      market: "SG",
+      address: { ...input.address, country: "SG" },
+      payment,
+    };
+    expect((await checkout(request(sg))).status).toBe(409);
+    expect(rpc).not.toHaveBeenCalled();
+    const clients = {
+      config: { terms: "qa-terms-v1", payNowConfiguration: "pmc_Qa" },
+    };
+    f.clients.mockReturnValue(clients);
+    expect((await checkout(request(sg))).status).toBe(200);
+    expect(f.start).toHaveBeenCalledWith(orderId, userId, clients, "paynow");
   });
   it("resolves a saved introduction before order creation and preserves a retry after failure", async () => {
     f.referral.mockRejectedValueOnce(Error("private referral failure"));

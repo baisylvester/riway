@@ -67,6 +67,7 @@ reset role;
 do $$ declare e private.compensation_volume_events; begin
  if (select count(*) from private.compensation_volume_events)<>1 then raise exception 'FAIL: exactly one paid volume event'; end if;
  select * into e from private.compensation_volume_events;
+ perform set_config('comp_qa.paid_payload',e.payload::text,true);
  if e.event_type<>'order_paid' or e.external_reference<>'riway-web:order:'||current_setting('comp_qa.order1')||':paid' then raise exception 'FAIL: reference'; end if;
  if e.payload->>'sponsorMemberId'<>'QA-COMP-SPONSOR' or (e.payload->>'totalMinor')::bigint<>300 or e.payload->>'currency'<>'PHP'
   or (e.payload->'lines'->0->>'quantity')::int<>3 or e.payload ? 'customerMemberId' and e.payload->>'customerMemberId' is not null then
@@ -177,5 +178,56 @@ reset role;
 do $$ begin
  if exists(select 1 from private.compensation_volume_events where order_id=current_setting('comp_qa.order1')::uuid)
  then raise exception 'FAIL: reconstructed refunded order without original paid evidence'; end if;
+end $$;
+
+insert into public.staff_roles(user_id,market,role)
+  values(current_setting('comp_qa.ops')::uuid,'PH','compliance');
+do $$
+declare event_id uuid; order_id uuid:=current_setting('comp_qa.order1')::uuid;
+begin
+  insert into private.compensation_volume_events(order_id,event_type,external_reference,market,payload)
+    values(order_id,'order_paid','riway-web:order:'||order_id||':paid','PH',current_setting('comp_qa.paid_payload')::jsonb)
+    returning id into event_id;
+  perform set_config('comp_qa.reconcile',event_id::text,true);
+  perform set_config('comp_qa.external','riway-web:order:'||order_id||':paid',true);
+end $$;
+set local role authenticated;
+do $$
+declare event_id uuid:=current_setting('comp_qa.reconcile')::uuid;
+begin
+  perform set_config('request.jwt.claims',jsonb_build_object('sub',current_setting('comp_qa.wrong'),'role','authenticated','aal','aal2')::text,true);
+  if public.staff_riway_volume_ack_target(event_id) is not null then raise exception 'FAIL: cross-market volume access'; end if;
+  perform set_config('request.jwt.claims',jsonb_build_object('sub',current_setting('comp_qa.ops'),'role','authenticated','aal','aal2')::text,true);
+  begin perform public.reconcile_riway_volume_ack(event_id,current_setting('comp_qa.external'),300,'PHP','RIWAY-RECOVERY-QA');
+    raise exception 'FAIL: unsent volume acknowledged'; exception when invalid_parameter_value then null; end;
+end $$;
+reset role;
+update private.compensation_volume_events set attempts=1,status='processing',lease=gen_random_uuid(),lease_until=now()+interval '2 minutes'
+  where id=current_setting('comp_qa.reconcile')::uuid;
+set local role authenticated;
+do $$
+begin
+  begin perform public.reconcile_riway_volume_ack(current_setting('comp_qa.reconcile')::uuid,current_setting('comp_qa.external'),300,'PHP','RIWAY-RECOVERY-QA');
+    raise exception 'FAIL: in-flight delivery changed'; exception when invalid_parameter_value then null; end;
+end $$;
+reset role;
+update private.compensation_volume_events set lease_until=now()-interval '2 minutes' where id=current_setting('comp_qa.reconcile')::uuid;
+set local role authenticated;
+do $$
+declare event_id uuid:=current_setting('comp_qa.reconcile')::uuid; external text:=current_setting('comp_qa.external');
+begin
+  begin perform public.reconcile_riway_volume_ack(event_id,external,299,'PHP','RIWAY-RECOVERY-QA');
+    raise exception 'FAIL: differing total reconciled'; exception when invalid_parameter_value then null; end;
+  if not public.reconcile_riway_volume_ack(event_id,external,300,'PHP','RIWAY-RECOVERY-QA')
+    or not public.reconcile_riway_volume_ack(event_id,external,300,'PHP','RIWAY-RECOVERY-QA') then
+    raise exception 'FAIL: reconciliation or exact replay'; end if;
+  begin perform public.reconcile_riway_volume_ack(event_id,external,300,'PHP','RIWAY-RECOVERY-OTHER');
+    raise exception 'FAIL: reconciliation overwritten'; exception when serialization_failure then null; end;
+end $$;
+reset role;
+do $$
+begin
+  if (select status from private.compensation_volume_events where id=current_setting('comp_qa.reconcile')::uuid)<>'acknowledged'
+    or (select count(*) from private.riway_volume_ack_evidence)<>1 then raise exception 'FAIL: acknowledgement evidence not persisted once'; end if;
 end $$;
 rollback;

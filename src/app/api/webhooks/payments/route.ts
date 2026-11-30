@@ -7,6 +7,17 @@ import {
 } from "@/services/stripe-payments";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import type Stripe from "stripe";
+import {
+  isStripeTestEventTicket,
+  reconcileStripeTestEventCheckout,
+} from "@/services/stripe-test-event-tickets";
+import {
+  isStripeTestRenewal,
+  isTestReplenishmentSetup,
+  reconcileStripeTestMandate,
+  reconcileStripeTestRenewal,
+} from "@/services/stripe-replenishment";
 import {
   refundJobSchema,
   reconcileRefundJob,
@@ -29,6 +40,23 @@ export async function POST(request: Request) {
     );
   } catch {
     return failure("Invalid Stripe signature or event.", 400);
+  }
+  if (event.type.startsWith("payment_intent.")) {
+    const object = event.data.object as Stripe.PaymentIntent;
+    if (event.livemode || !isStripeTestRenewal(object))
+      return NextResponse.json(
+        { received: true },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    try {
+      await reconcileStripeTestRenewal(object.id, event.id, clients);
+      return NextResponse.json(
+        { received: true },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    } catch {
+      return failure("Sandbox payment event could not be reconciled.", 503);
+    }
   }
   if (
     ["refund.created", "refund.updated", "refund.failed"].includes(event.type)
@@ -73,7 +101,24 @@ export async function POST(request: Request) {
       { headers: { "Cache-Control": "no-store" } },
     );
   try {
-    const object = event.data.object as { id: string };
+    const object = event.data.object as Stripe.Checkout.Session;
+    if (object.mode === "setup") {
+      if (!event.livemode && isTestReplenishmentSetup(object))
+        await reconcileStripeTestMandate(object.id, clients);
+      return NextResponse.json(
+        { received: true },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    if (isStripeTestEventTicket(object)) {
+      if (event.livemode)
+        return failure("Unexpected ticket payment mode.", 400);
+      await reconcileStripeTestEventCheckout(object.id, clients);
+      return NextResponse.json(
+        { received: true },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
     await reconcileStripeSession(
       object.id,
       event.id,

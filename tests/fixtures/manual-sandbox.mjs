@@ -1,6 +1,9 @@
 import { randomInt, randomUUID } from "node:crypto";
 
 const path = "/fixture/manual";
+const ticketEvent = "83000000-0000-4000-8000-000000000003";
+const ticketEventPath = "/events/synthetic-paid-event";
+const payNowConfiguration = "pmc_DisposablePayNow";
 const products = {
   standard: "84000000-0000-4000-8000-000000000001",
   membership: "84000000-0000-4000-8000-000000000005",
@@ -150,6 +153,13 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
       aal: "aal2",
       page: "/admin",
     },
+    sgBuyer: {
+      id: users.manualSgBuyer,
+      name: "manualSgBuyer",
+      label: "SG sandbox buyer",
+      aal: "aal1",
+      page: "/account/orders",
+    },
   };
   const {
     rows: [setup],
@@ -177,6 +187,205 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
     );
   });
   const buyerIds = [users.manualBuyer, users.customer, users.guest];
+  const sgSponsor = randomUUID();
+  await pg.query(
+    "insert into auth.users(id,email) values($1,'synthetic-sg-sponsor@example.invalid')",
+    [sgSponsor],
+  );
+  await pg.query(
+    `insert into public.distributor_profiles(user_id,external_member_id,code,display_name,market,active,verified_at)
+     values($1,'QA-SG-PAYNOW','QASGPAYNOW','Synthetic Singapore sponsor','SG',true,now())`,
+    [sgSponsor],
+  );
+  await pg.query(
+    "insert into public.sponsor_attributions(user_id,distributor_id) values($1,$2)",
+    [users.manualSgBuyer, sgSponsor],
+  );
+  await pg.query(
+    `insert into public.product_offers(product_id,market,currency,retail_minor,regulatory_approved,approval_reference,max_quantity)
+     values($1,'SG','SGD',500,true,'SYNTHETIC-PAYNOW',5)`,
+    [products.standard],
+  );
+  await pg.query(
+    "insert into public.inventory(product_id,market,on_hand) values($1,'SG',20)",
+    [products.standard],
+  );
+  await pg.exec(
+    "update public.markets set online_sales_approved=true,payments_ready=true,policy_reference='SYNTHETIC-PAYNOW' where code='SG'",
+  );
+  await pg.exec(
+    "insert into private.riway_member_review_markets values('PH','SYNTHETIC-RIWAY-MEMBER-REVIEW')",
+  );
+  await pg.query(
+    `insert into public.content_entries(id,slug,kind,title,body,market,starts_at,status)
+       values($1,'synthetic-paid-event','event','Synthetic paid sandbox event',
+         'This event uses a disposable ticket ledger.','PH',now()+interval '5 days','published')`,
+    [ticketEvent],
+  );
+  await pg.exec("insert into private.test_event_ticket_runtime default values");
+  await pg.exec(
+    "insert into private.courier_test_markets values('PH','SYNTHETIC-COURIER-TEST')",
+  );
+
+  async function simulateCourier(form, identity, action) {
+    const order = form.get("courierOrder");
+    if (
+      identity?.id !== users.reviewer ||
+      identity.aal !== "aal2" ||
+      !/^[a-f0-9-]{36}$/.test(order ?? "")
+    )
+      throw new Error("Choose a paid delivery as the PH reviewer with MFA.");
+    return pg.transaction(async (tx) => {
+      if (action === "book") {
+        const synthetic = {
+          name: "Synthetic shipment contact",
+          address: { country: "PH" },
+        };
+        const {
+          rows: [{ attempt }],
+        } = await tx.query(
+          "select public.prepare_courier_test_shipment($1,$2,$3) as attempt",
+          [
+            order,
+            identity.id,
+            JSON.stringify({
+              service_type: "Parcel",
+              service_level: "Standard",
+              from: synthetic,
+              to: synthetic,
+              parcel_job: { is_pickup_required: false },
+            }),
+          ],
+        );
+        if (attempt.state === "submit")
+          await tx.query("select public.bind_courier_test_shipment($1,$2,$3)", [
+            order,
+            attempt.payload.requested_tracking_number,
+            `NINJA${attempt.payload.requested_tracking_number}`,
+          ]);
+        return `Synthetic courier shipment ${order}: ${attempt.state === "waiting" ? "waiting" : "accepted"}.`;
+      }
+      const {
+        rows: [shipment],
+      } = await tx.query(
+        "select tracking_id from private.courier_test_shipments where order_id=$1",
+        [order],
+      );
+      if (!shipment?.tracking_id)
+        throw new Error("Reserve a synthetic courier shipment first.");
+      if (action === "waybill") {
+        const {
+          rows: [{ tracking }],
+        } = await tx.query(
+          "select public.claim_courier_test_operation($1,'waybill') as tracking",
+          [order],
+        );
+        if (!tracking)
+          return "A signed ready status is required, and each waybill can be requested once.";
+        await tx.query("select public.store_courier_test_waybill($1,$2,$3)", [
+          order,
+          tracking,
+          Buffer.from(
+            "%PDF-1.7\n% Synthetic courier label fixture\n%%EOF\n",
+          ).toString("base64"),
+        ]);
+        return "Synthetic waybill saved. Download it from the staff order.";
+      }
+      const {
+        rows: [{ outcome }],
+      } = await tx.query(
+        "select public.apply_courier_test_event($1,$2,$3,clock_timestamp()) as outcome",
+        [order, shipment.tracking_id, action],
+      );
+      return `Synthetic courier status ${action}: ${outcome}.`;
+    });
+  }
+
+  async function simulateTicket(form, identity, action) {
+    if (action === "refund") {
+      const ticket = form.get("ticket");
+      if (
+        identity?.id !== users.reviewer ||
+        identity.aal !== "aal2" ||
+        !/^[a-f0-9-]{36}$/.test(ticket ?? "")
+      )
+        throw new Error("Select a paid ticket as the PH reviewer with MFA.");
+      const {
+        rows: [facts],
+      } = await pg.query(
+        "select payment_id,amount_minor,currency from private.test_event_tickets where id=$1 and event_id=$2 and status='paid'",
+        [ticket, ticketEvent],
+      );
+      if (!facts)
+        throw new Error("A paid ticket is required for a synthetic refund.");
+      await pg.query(
+        "select public.apply_test_event_refund($1,$2,$3,$4,$5,$6)",
+        [
+          ticket,
+          `re_${ticket.replaceAll("-", "")}`,
+          facts.payment_id,
+          facts.amount_minor,
+          facts.currency,
+          identity.id,
+        ],
+      );
+      return `Synthetic ticket ${ticket}: refunded.`;
+    }
+    if (!identity || !buyerIds.includes(identity.id))
+      throw new Error("Sign in as a sandbox buyer to use ticket controls.");
+    if (action === "reserve") {
+      if (form.get("ticketTerms") !== "on")
+        throw new Error("Accept the synthetic ticket terms.");
+      const {
+        rows: [policy],
+      } = await pg.query(
+        "select amount_minor from private.test_event_ticket_policies where event_id=$1",
+        [ticketEvent],
+      );
+      if (!policy)
+        throw new Error(
+          "Approve sandbox ticket terms in staff event attendance first.",
+        );
+      const {
+        rows: [{ attempt }],
+      } = await pg.query(
+        "select public.prepare_test_event_ticket($1,$2,'PH',$3,$4) as attempt",
+        [
+          ticketEvent,
+          identity.id,
+          "https://example.invalid",
+          policy.amount_minor,
+        ],
+      );
+      return `Synthetic ticket ${attempt.id}: ${attempt.status}.`;
+    }
+    const {
+      rows: [ticket],
+    } = await pg.query(
+      `select id,amount_minor,currency from private.test_event_tickets
+       where event_id=$1 and user_id=$2 and status in ('pending','paid')`,
+      [ticketEvent, identity.id],
+    );
+    if (!ticket) throw new Error("Reserve a synthetic ticket first.");
+    const key = ticket.id.replaceAll("-", "");
+    await pg.query("select public.dispatch_test_event_checkout($1)", [
+      ticket.id,
+    ]);
+    const {
+      rows: [{ status }],
+    } = await pg.query(
+      "select public.apply_test_event_checkout($1,$2,$3,$4,$5,$6) as status",
+      [
+        ticket.id,
+        `cs_test_${key}`,
+        action,
+        action === "paid" ? `pi_${key}` : null,
+        ticket.amount_minor,
+        ticket.currency,
+      ],
+    );
+    return `Synthetic ticket ${ticket.id}: ${status}.`;
+  }
 
   async function makeRenewalDue(form, identity) {
     const id = form.get("schedule");
@@ -193,6 +402,102 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
     if (!result.rows.length)
       throw new Error("Active sandbox schedule unavailable.");
     return "The sandbox renewal is due. Review it from Replenishment.";
+  }
+
+  async function simulateMandate(form, identity) {
+    const schedule = form.get("schedule");
+    if (
+      !identity ||
+      !buyerIds.includes(identity.id) ||
+      !/^[a-f0-9-]{36}$/.test(schedule ?? "")
+    )
+      throw new Error("Choose one of your sandbox schedules.");
+    return pg.transaction(async (tx) => {
+      const {
+        rows: [mandate],
+      } = await tx.query(
+        `select a.id from private.test_replenishment_mandates a
+         join private.replenishment_schedules s on s.id=a.schedule_id
+         where s.id=$1 and s.user_id=$2 and a.state in ('pending','authorized')
+         order by a.consented_at desc limit 1`,
+        [schedule, identity.id],
+      );
+      if (!mandate) return "Start test payment method setup in Replenishment.";
+      const key = mandate.id.replaceAll("-", "");
+      const customer = `cus_${key}`,
+        session = `cs_test_${key}`;
+      const {
+        rows: [{ bound }],
+      } = await tx.query(
+        "select public.bind_test_replenishment_setup($1,$2,$3) as bound",
+        [mandate.id, customer, session],
+      );
+      if (!bound) throw new Error("Synthetic setup could not be bound.");
+      const {
+        rows: [{ outcome }],
+      } = await tx.query(
+        "select public.apply_test_replenishment_setup($1,false,$2,$3,'authorized',$4,$5) as outcome",
+        [mandate.id, customer, session, `seti_${key}`, `pm_${key}`],
+      );
+      return `Synthetic setup status: ${outcome}. Check Replenishment.`;
+    });
+  }
+
+  async function simulateRenewalCharge(form, identity, outcome) {
+    const schedule = form.get("schedule");
+    if (
+      !identity ||
+      !buyerIds.includes(identity.id) ||
+      !/^[a-f0-9-]{36}$/.test(schedule ?? "")
+    )
+      throw new Error("Choose one of your sandbox schedules.");
+    return pg.transaction(async (tx) => {
+      const owned = await tx.query(
+        "select id from private.replenishment_schedules where id=$1 and user_id=$2",
+        [schedule, identity.id],
+      );
+      if (!owned.rows.length) throw new Error("Sandbox schedule unavailable.");
+      await tx.query(
+        "select public.prepare_test_replenishment_charges('https://example.invalid',1,$1)",
+        [schedule],
+      );
+      const {
+        rows: [{ claimed }],
+      } = await tx.query(
+        "select public.claim_test_replenishment_charges(1,$1) as claimed",
+        [schedule],
+      );
+      if (!claimed[0])
+        return "No automatic test payment is ready. Check due timing, consent, and the approved limit.";
+      const job = claimed[0];
+      const {
+        rows: [{ dispatch }],
+      } = await tx.query(
+        "select public.dispatch_test_replenishment_charge($1,$2,true) as dispatch",
+        [job.attemptId, job.lease],
+      );
+      if (!dispatch)
+        return "This test attempt was held. Check Replenishment and Orders.";
+      const details = [
+        job.attemptId,
+        job.orderId,
+        `evt_synthetic_${job.attemptId}`,
+        dispatch.intentId || `pi_${job.attemptId.replaceAll("-", "")}`,
+        dispatch.customer,
+        dispatch.method,
+        dispatch.amount,
+        dispatch.currency,
+        outcome,
+        outcome === "succeeded" ? dispatch.amount : 0,
+      ];
+      const {
+        rows: [{ result }],
+      } = await tx.query(
+        "select public.apply_test_replenishment_payment($1,$2,false,$3,$4,$5,$6,$7,$8,$9,$10) as result",
+        details,
+      );
+      return `Synthetic automatic renewal ${job.orderId}: ${result}.`;
+    });
   }
 
   async function guestAuth(req, res, pathname) {
@@ -275,14 +580,15 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
       .end(JSON.stringify({ message: "Invalid or expired sandbox code" }));
   }
 
-  async function createOrder(form, identity) {
-    const product = form.get("product");
+  async function createOrder(form, identity, market = "PH") {
+    const singapore = market === "SG";
+    const product = singapore ? "standard" : form.get("product");
     const productId = Object.hasOwn(products, product)
       ? products[product]
       : null;
     const requestKey = form.get("requestKey");
-    const quantity = Number(form.get("quantity"));
-    const mode = form.get("fulfilment");
+    const quantity = singapore ? 1 : Number(form.get("quantity"));
+    const mode = singapore ? "delivery" : form.get("fulfilment");
     if (
       !productId ||
       !/^[0-9a-f-]{36}$/.test(requestKey ?? "") ||
@@ -294,7 +600,8 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
       throw new Error(
         "Choose an available product, fulfilment method and quantity between 1 and 5.",
       );
-    if (!identity || !buyerIds.includes(identity.id))
+    const allowed = singapore ? [users.manualSgBuyer] : buyerIds;
+    if (!identity || !allowed.includes(identity.id))
       throw new Error("Switch to a buyer identity before creating an order.");
     if (form.get("terms") !== "on")
       throw new Error("Accept the synthetic Terms of Sale.");
@@ -305,10 +612,14 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
         : { method: mode },
     );
     const code = form.get("voucher")?.trim().slice(0, 40) || null;
+    const destination = singapore
+      ? { ...address, country: "SG", city: "Singapore", postal_code: "000001" }
+      : address;
     const {
       rows: [{ checkout_terms_version: terms }],
     } = await pg.query(
-      "select checkout_terms_version from public.markets where code='PH'",
+      "select checkout_terms_version from public.markets where code=$1",
+      [market],
     );
     return pg.transaction(async (tx) => {
       await tx.query("select set_config('request.jwt.claims',$1,true)", [
@@ -322,8 +633,8 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
       const {
         rows: [{ quote }],
       } = await tx.query(
-        "select public.quote_fulfilment_checkout('PH',$1::jsonb,$2,$3::jsonb) as quote",
-        [items, code, selection],
+        "select public.quote_fulfilment_checkout($1,$2::jsonb,$3,$4::jsonb) as quote",
+        [market, items, code, selection],
       );
       const membership = quote.membership;
       const consent =
@@ -338,10 +649,11 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
       const {
         rows: [{ id }],
       } = await tx.query(
-        "select public.create_fulfilment_order('PH',$1::jsonb,$2::jsonb,$3,$4,$5,$6,$7::jsonb,$8::jsonb) as id",
+        "select public.create_fulfilment_order($1,$2::jsonb,$3::jsonb,$4,$5,$6,$7,$8::jsonb,$9::jsonb) as id",
         [
+          market,
           items,
-          JSON.stringify(address),
+          JSON.stringify(destination),
           requestKey,
           terms,
           code,
@@ -350,7 +662,56 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
           selection,
         ],
       );
+      if (singapore) {
+        await tx.exec("set local role service_role");
+        await tx.query(
+          "select public.prepare_hosted_stripe_checkout($1,$2,false,'https://example.invalid','paynow',$3)",
+          [id, identity.id, payNowConfiguration],
+        );
+        return `Created synthetic PayNow order ${id}.`;
+      }
       return `Created pending order ${id}. Open the order, cancel it as the buyer, or simulate settlement below.`;
+    });
+  }
+
+  async function simulatePayNow(form, identity, phase) {
+    const id = form.get("payNowOrder");
+    if (
+      identity?.id !== users.manualSgBuyer ||
+      !/^[a-f0-9-]{36}$/.test(id ?? "")
+    )
+      throw new Error(
+        "Sign in as the SG sandbox buyer and choose a PayNow order.",
+      );
+    const expired = phase === "expired";
+    const paid = phase === "paid";
+    const key = id.replaceAll("-", "");
+    return pg.transaction(async (tx) => {
+      await tx.exec("set local role service_role");
+      const {
+        rows: [{ attempt }],
+      } = await tx.query(
+        "select public.prepare_hosted_stripe_checkout($1,$2,false,'https://example.invalid','paynow') as attempt",
+        [id, identity.id],
+      );
+      const {
+        rows: [{ result }],
+      } = await tx.query(
+        "select public.apply_stripe_paynow_checkout_event($1,$2,$3,$4,false,$5,'sgd',$6,$7,$8,false,$9,$10) as result",
+        [
+          `evt_manual_paynow_${phase}_${key}`,
+          attempt.id,
+          id,
+          attempt.sessionId ?? `cs_test_paynow_${key}`,
+          attempt.amount,
+          expired ? "expired" : "complete",
+          paid ? "paid" : "unpaid",
+          paid ? `pi_paynow${key}` : null,
+          payNowConfiguration,
+          paid ? "paynow" : null,
+        ],
+      );
+      return `Simulated PayNow outcome for ${id}: ${result}.`;
     });
   }
 
@@ -459,6 +820,15 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
       from public.orders where user_id=any($1::uuid[]) order by created_at desc limit 15`,
       [buyerIds],
     );
+    const payNowOrders =
+      identity?.id === users.manualSgBuyer
+        ? (
+            await pg.query(
+              "select s.order_id,s.phase from private.stripe_checkouts s join public.orders o on o.id=s.order_id where o.user_id=$1 and s.paynow_configuration is not null order by o.created_at desc limit 15",
+              [identity.id],
+            )
+          ).rows
+        : [];
     const { rows: outbox } = await pg.query(
       `select order_id, event_type, status, attempts, last_error_code, ack_reference
       from private.compensation_volume_events order by created_at desc limit 15`,
@@ -466,6 +836,13 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
     const { rows: mail } = await pg.query(
       `select kind, status, count(*) as total from private.notification_jobs group by kind,status order by kind,status`,
     );
+    const { rows: paidTickets } =
+      identity?.id === users.reviewer && identity.aal === "aal2"
+        ? await pg.query(
+            "select id from private.test_event_tickets where event_id=$1 and status='paid' order by created_at limit 25",
+            [ticketEvent],
+          )
+        : { rows: [] };
     const table = (
       headings,
       rows,
@@ -510,7 +887,10 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
         ["Checkout review", "/checkout"],
         ["Account", "/account"],
         ["Membership", "/account/membership"],
+        ["Verify existing RIWAY membership", "/account/membership/verify"],
         ["Orders", "/account/orders"],
+        ["Privacy requests", "/account/privacy"],
+        ["Communication preferences", "/account/preferences"],
         ["Staff", "/admin"],
       ])}</p></section>
       <section><h2>Guest verification inbox</h2><p>Sign out, then request a code at <a href="${app}/checkout">checkout</a> with <code>guest@example.invalid</code>. Return here in another tab to read the code. It expires in five minutes.</p>
@@ -529,6 +909,38 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
       ${form(`<label>Order <select name="order">${orders.map((o) => `<option value="${o.id}">${o.id.slice(0, 8)} · ${escape(o.payment_status)} · ${escape(o.status)}</option>`).join("")}</select></label>
       ${button("pay", "Simulate payment")} ${button("expire", "Simulate expiry")}`)}
       <p>Repeat a payment event for the same order to check duplicate handling.</p></section>
+      <section><h2>Singapore PayNow sandbox</h2><p>Sign in as the SG sandbox buyer to create a synthetic SGD 5 order and simulate hosted payment outcomes.</p>
+      ${
+        identity?.id === users.manualSgBuyer
+          ? form(`<input type="hidden" name="requestKey" value="${randomUUID()}">
+        <label><input type="checkbox" name="terms">Accept synthetic Singapore Terms of Sale</label>
+        ${button("paynow:create", "Create synthetic PayNow order")}`)
+          : ""
+      }
+      ${
+        payNowOrders.length
+          ? form(`<label>PayNow order <select name="payNowOrder">${payNowOrders
+              .map(
+                (o) =>
+                  `<option value="${o.order_id}">${o.order_id} · ${escape(o.phase)}</option>`,
+              )
+              .join("")}</select></label>
+        ${button("paynow:processing", "Simulate unpaid PayNow return")}
+        ${button("paynow:paid", "Simulate confirmed PayNow payment")}
+        ${button("paynow:expired", "Simulate PayNow expiry")}`)
+          : ""
+      }
+      ${
+        payNowOrders.length
+          ? `<p>${links(
+              payNowOrders.map((o) => [
+                `Order ${o.order_id.slice(0, 8).toUpperCase()}`,
+                `/account/orders/${o.order_id}`,
+              ]),
+            )}</p>`
+          : ""
+      }
+      </section>
       <section><h2>Replenishment</h2><p>${links([
         ["Your schedules", "/account/replenishment"],
         ["Staff schedule rules", "/admin/replenishment"],
@@ -536,13 +948,47 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
       ${
         schedules.length
           ? form(`<label>Active schedule <select name="schedule">${schedules.map((s) => `<option value="${s.id}">${escape(s.name)}</option>`).join("")}</select></label>
-      ${button("renewal-due", "Make next renewal due")}`)
+      ${button("renewal-due", "Make next renewal due")} ${button("mandate-verified", "Simulate verified Stripe setup")}
+      ${button("renewal-charge:succeeded", "Simulate automatic renewal payment")}
+      ${button("renewal-charge:canceled", "Simulate automatic renewal decline")}`)
           : "<p>Start a schedule from an eligible paid delivery order first.</p>"
       }</section>
+      <section><h2>Paid event sandbox</h2><p>${links([
+        ["Synthetic paid event", ticketEventPath],
+        ["Staff event ticket ledger", `/admin/events?event=${ticketEvent}`],
+      ])}</p>
+      <p>Approve capacity and ticket terms as the PH reviewer with MFA. Use a sandbox buyer to reserve and simulate a Stripe outcome.</p>
+      ${form(`<label><input type="checkbox" name="ticketTerms">I accept the ticket terms shown on the event page.</label>
+        ${button("ticket:reserve", "Reserve synthetic ticket")} ${button("ticket:paid", "Simulate test ticket payment")}
+        ${button("ticket:expired", "Simulate test ticket expiry")}`)}
+      ${
+        paidTickets.length
+          ? form(`<label>Paid ticket <select name="ticket">${paidTickets.map((t) => `<option value="${t.id}">${t.id}</option>`).join("")}</select></label>
+        ${button("ticket:refund", "Simulate verified full ticket refund")}`)
+          : ""
+      }
+      </section>
+      <section><h2>Courier sandbox</h2><p>Create and pay for a synthetic delivery as a buyer. Use the PH reviewer with MFA to reserve a test shipment, record a carrier status and save a sample waybill.</p>
+      ${form(`<label>Courier order <select name="courierOrder">${orders
+        .filter((o) => o.payment_status === "paid")
+        .map((o) => `<option value="${o.id}">${o.id}</option>`)
+        .join("")}</select></label>
+        ${button("courier:book", "Reserve synthetic courier shipment")} ${button("courier:ready", "Simulate carrier ready for pickup")}
+        ${button("courier:waybill", "Save synthetic courier waybill")} ${button("courier:delivery_exception", "Simulate delivery exception")}
+        ${button("courier:cancelled", "Simulate carrier cancellation")}`)}
+      </section>
       <section><h2>Provider outcomes</h2><p>${links([
         ["Membership review", "/admin/memberships"],
+        ["Existing RIWAY member review", "/admin/memberships/verify"],
         ["Compensation", "/admin/compensation"],
+        [
+          "RIWAY acknowledgement reconciliation",
+          "/admin/compensation/acknowledgements",
+        ],
         ["Returns", "/admin/returns"],
+        ["Billing documents", "/admin/billing"],
+        ["Privacy case review", "/admin/privacy"],
+        ["Integration monitoring", "/admin/monitoring"],
         ["Sales reports", "/admin/reports"],
       ])}</p>
       <p>Each control processes the next eligible event. A reversal waits for the original volume acknowledgement.</p>
@@ -626,6 +1072,13 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
     let message;
     try {
       if (action === "create") message = await createOrder(form, identity);
+      else if (action === "paynow:create")
+        message = await createOrder(form, identity, "SG");
+      else if (
+        kind === "paynow" &&
+        ["processing", "paid", "expired"].includes(option)
+      )
+        message = await simulatePayNow(form, identity, option);
       else if (action === "queue-replenishment-reminders") {
         const queued = await pg.transaction(async (tx) => {
           await tx.exec("set local role service_role");
@@ -639,6 +1092,29 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
         message = `${queued} renewal reminder${queued === 1 ? "" : "s"} queued. Email delivery is disabled.`;
       } else if (action === "renewal-due")
         message = await makeRenewalDue(form, identity);
+      else if (action === "mandate-verified")
+        message = await simulateMandate(form, identity);
+      else if (
+        kind === "renewal-charge" &&
+        ["succeeded", "canceled"].includes(option)
+      )
+        message = await simulateRenewalCharge(form, identity, option);
+      else if (
+        kind === "ticket" &&
+        ["reserve", "paid", "expired", "refund"].includes(option)
+      )
+        message = await simulateTicket(form, identity, option);
+      else if (
+        kind === "courier" &&
+        [
+          "book",
+          "ready",
+          "waybill",
+          "delivery_exception",
+          "cancelled",
+        ].includes(option)
+      )
+        message = await simulateCourier(form, identity, option);
       else if (action === "pay" || action === "expire")
         message = await payment(form, action);
       else if (

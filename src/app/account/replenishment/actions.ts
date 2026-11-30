@@ -1,6 +1,11 @@
 "use server";
 
 import { z } from "zod";
+import { beginTestMandateForm } from "@/lib/replenishment-mandates";
+import {
+  openStripeTestMandate,
+  stripeTestMandateConfiguration,
+} from "@/services/stripe-replenishment";
 import { redirect } from "next/navigation";
 import { session } from "@/lib/data";
 import { revalidatePath } from "@/lib/revalidation";
@@ -85,4 +90,71 @@ export async function orderRenewal(_: Result, form: FormData): Promise<Result> {
   revalidatePath("/account/orders");
   revalidatePath("/account/replenishment");
   redirect(`/account/orders/${id}`);
+}
+
+export async function beginTestMandate(
+  _: Result,
+  form: FormData,
+): Promise<Result> {
+  const input = beginTestMandateForm.safeParse(Object.fromEntries(form));
+  const config = stripeTestMandateConfiguration();
+  const fixture = process.env.RIWAY_MANUAL_SANDBOX === "1";
+  if (!input.success || (!config && !fixture))
+    return {
+      message:
+        "Review and accept the sandbox spending cap and current mandate terms.",
+    };
+  const { user, client, contactVerified } = await session();
+  if (!user || !contactVerified)
+    return {
+      message: "Sign in with verified contact to set up a sandbox mandate.",
+    };
+  const value = input.data;
+  const { data: mandate, error } = await client.rpc(
+    "begin_test_replenishment_mandate",
+    {
+      p_schedule: value.id,
+      p_revision: value.revision,
+      p_policy: value.policy,
+      p_version: value.version,
+    },
+  );
+  if (error || !z.uuid().safeParse(mandate).success)
+    return { message: replenishmentMessage(error ?? undefined) };
+  revalidatePath("/account/replenishment");
+  if (!config)
+    return {
+      ok: true,
+      message:
+        "Sandbox consent recorded. Simulate Stripe setup from the manual console.",
+    };
+  let target: string;
+  try {
+    target = await openStripeTestMandate(mandate, config);
+  } catch {
+    return {
+      message:
+        "Stripe sandbox setup could not open. Retry setup or revoke the pending consent.",
+    };
+  }
+  redirect(target);
+}
+
+export async function revokeTestMandate(
+  _: Result,
+  form: FormData,
+): Promise<Result> {
+  const id = z.uuid().safeParse(form.get("id"));
+  if (!id.success || form.get("confirmed") !== "on")
+    return { message: "Confirm revocation of the sandbox mandate." };
+  const { user, client } = await session();
+  if (!user) return { message: "Sign in to revoke the sandbox mandate." };
+  const { data, error } = await client.rpc(
+    "revoke_test_replenishment_mandate",
+    { p_schedule: id.data },
+  );
+  if (error || data !== true)
+    return { message: replenishmentMessage(error ?? undefined) };
+  revalidatePath("/account/replenishment");
+  return { ok: true, message: "Sandbox mandate revoked." };
 }

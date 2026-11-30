@@ -1,4 +1,5 @@
 import "server-only";
+import { workerKeySchema, workerLabels } from "@/lib/integration-health";
 import { Resend } from "resend";
 import { z } from "zod";
 import { configuredSiteUrl } from "../lib/site-url";
@@ -113,6 +114,7 @@ export function emailProvider() {
 
 export type Notification =
   | { type: "support_received"; reference: string }
+  | { type: "worker_incident_alert"; reference: string; context: unknown }
   | { type: "event_registered"; reference: string }
   | { type: "inventory_alert"; reference: string }
   | { type: "membership_requested"; reference: string }
@@ -128,6 +130,12 @@ export type Notification =
     }
   | { type: "reorder_reminder"; reference: string; context: unknown }
   | { type: "replenishment_reminder"; reference: string; context: unknown }
+  | { type: "test_renewal_payment_failed"; reference: string }
+  | {
+      type: "test_event_ticket_paid" | "test_event_ticket_refunded";
+      reference: string;
+      context: unknown;
+    }
   | { type: "return_update"; reference: string; context: unknown }
   | { type: "corporate_low_stock"; reference: string; context: unknown }
   | {
@@ -275,6 +283,55 @@ function siteOrigin() {
 }
 
 export function notificationContent(notification: Notification) {
+  if (notification.type === "worker_incident_alert") {
+    const report = z
+      .object({
+        market: z.enum(["PH", "SG", "MY"]),
+        worker: workerKeySchema,
+        reason: z.enum(["failed", "late"]),
+      })
+      .parse(notification.context);
+    const subject = `RIWAY ${report.market} worker incident`;
+    const message = `${workerLabels[report.worker]} ${report.reason === "late" ? "has a late heartbeat." : "has a failed scheduled run."}`;
+    const url = new URL(
+      `/admin/monitoring?market=${report.market}`,
+      siteOrigin(),
+    ).href;
+    return {
+      subject,
+      text: `${message}\n${url}`,
+      html: `<p>${escaped(message)}</p><p><a href="${escaped(url)}">Open integration monitoring</a></p>`,
+    };
+  }
+  if (notification.type === "test_renewal_payment_failed") {
+    const subject = "RIWAY sandbox renewal needs attention";
+    const message =
+      "Stripe did not complete your sandbox renewal payment. Sign in to review its status and your replenishment schedule.";
+    const link = new URL("/account/replenishment", siteOrigin()).href;
+    return {
+      subject,
+      text: `${message}\n${link}`,
+      html: `<p>${escaped(message)}</p><p><a href="${escaped(link)}">Review replenishment</a></p>`,
+    };
+  }
+  if (
+    notification.type === "test_event_ticket_paid" ||
+    notification.type === "test_event_ticket_refunded"
+  ) {
+    const { path } = z
+      .object({ path: z.string().regex(/^\/events\/[a-z0-9-]+$/) })
+      .parse(notification.context);
+    const paid = notification.type === "test_event_ticket_paid";
+    const subject = paid
+      ? "Your RIWAY sandbox ticket is confirmed"
+      : "Your RIWAY sandbox ticket refund was verified";
+    const link = new URL(path, siteOrigin()).href;
+    return {
+      subject,
+      text: `${subject}. Sign in to review the event and your ticket.\n${link}`,
+      html: `<p>${escaped(subject)}.</p><p><a href="${escaped(link)}">Review your event ticket</a></p>`,
+    };
+  }
   if (notification.type === "return_update") {
     const r = z
       .object({

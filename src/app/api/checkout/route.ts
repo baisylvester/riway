@@ -6,6 +6,7 @@ import {
   paymentClients,
   startStripeCheckout,
 } from "@/services/stripe-payments";
+import { StripeMethodError } from "@/lib/paynow";
 import {
   startXenditCheckout,
   xenditClients,
@@ -52,8 +53,22 @@ export async function POST(request: Request) {
     } else {
       const clients = paymentClients();
       if (!stripeReadiness().enabled) throw new Error("Checkout is disabled.");
+      if (
+        payment.method === "paynow" &&
+        (input.data.market !== "SG" || !clients.config.payNowConfiguration)
+      )
+        return failure(
+          "PayNow test checkout is unavailable in this market.",
+          409,
+        );
       terms = clients.config.terms;
-      start = (orderId) => startStripeCheckout(orderId, user.id, clients);
+      start = (orderId) =>
+        startStripeCheckout(
+          orderId,
+          user.id,
+          clients,
+          payment.method ?? "standard",
+        );
     }
   } catch {
     return failure(
@@ -144,7 +159,11 @@ export async function POST(request: Request) {
       headers: { "Cache-Control": "no-store" },
     });
   } catch (error) {
-    if (error instanceof XenditChannelError) return failure(error.message, 409);
+    if (
+      error instanceof XenditChannelError ||
+      error instanceof StripeMethodError
+    )
+      return failure(error.message, 409);
     logPaymentError(`checkout:${payment.gateway}`, error, order.data);
     return failure(
       "Payment could not be opened. Retry with the same bag, or resume this order from your account. No payment is confirmed here.",

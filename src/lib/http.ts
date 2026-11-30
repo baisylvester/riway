@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-export function failure(message: string, status = 400) {
+export function failure(message: string, status = 400, code?: string) {
   return NextResponse.json(
-    { error: { message } },
+    { error: { message, ...(code ? { code } : {}) } },
     { status, headers: { "Cache-Control": "no-store" } },
   );
 }

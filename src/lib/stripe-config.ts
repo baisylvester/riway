@@ -39,6 +39,11 @@ export function stripeConfiguration(env: Environment = process.env) {
     site: site.origin,
     terms,
     checkoutAllowed,
+    payNowConfiguration:
+      mode === "test" &&
+      /^pmc_[A-Za-z0-9]+$/.test(env.STRIPE_PAYNOW_TEST_CONFIGURATION ?? "")
+        ? env.STRIPE_PAYNOW_TEST_CONFIGURATION!
+        : null,
     key: env.STRIPE_SECRET_KEY!,
     webhookSecret: env.STRIPE_WEBHOOK_SECRET!,
     databaseUrl: env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -61,6 +66,7 @@ export function stripeReadiness(env: Environment = process.env) {
       enabled: true,
       mode: config.mode,
       termsVersion: config.terms,
+      payNow: config.payNowConfiguration !== null,
       message: config.livemode
         ? "Pay securely with Stripe."
         : "Stripe test checkout. No real payment will be taken.",

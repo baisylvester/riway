@@ -5,12 +5,22 @@ import {
   readdirSync,
   openSync,
   closeSync,
+  writeFileSync,
+  copyFileSync,
+  writeSync,
+  statSync,
+  unlinkSync,
 } from "node:fs";
 import { resolve, join } from "node:path";
 import { spawn, execFileSync } from "node:child_process";
 import { createServer } from "node:net";
-import { randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
+import {
+  archiveDigest,
+  createBackup,
+  restoreBackup,
+} from "./database-backups.mjs";
 
 // Creates a fresh loopback-only cluster, or uses an explicitly disposable CI service.
 const external = !!process.env.RIWAY_TEST_PG_PORT;
@@ -142,20 +152,24 @@ try {
     "rls.sql",
     "consultations_library.sql",
     "story_event_assistant_privacy.sql",
+    "test_event_tickets.sql",
     "reorder_reminders.sql",
     "replenishment.sql",
     "checkout_collection.sql",
     "bonus_campaigns.sql",
     "returns_refunds.sql",
     "locale_content.sql",
+    "magazine_links.sql",
     "checkout.sql",
     "operations.sql",
+    "operations_monitoring.sql",
     "tenant_inventory.sql",
     "customer_workflows.sql",
     "stripe.sql",
     "commerce_drafts.sql",
     "commerce_checkout.sql",
     "membership.sql",
+    "riway_member_claims.sql",
     "fulfilment.sql",
     "reports.sql",
     "cancellation.sql",
@@ -659,7 +673,8 @@ try {
     consultationUsers = Array.from({ length: 8 }, () => randomUUID());
   const consultationSlot = randomUUID(),
     consultationNext = [randomUUID(), randomUUID()],
-    capacityEvent = randomUUID();
+    capacityEvent = randomUUID(),
+    paidEvent = randomUUID();
   sql(`insert into auth.users(id,email,email_confirmed_at) values ${[consultationDistributor, ...consultationUsers].map((id) => `('${id}','concurrent-${id}@example.invalid',now())`).join(",")};
     insert into public.distributor_profiles(user_id,code,display_name,market,external_member_id,active,verified_at)
     values('${consultationDistributor}','Q${consultationDistributor.replaceAll("-", "")}','Concurrent distributor','PH','QA-${consultationDistributor}',true,now());
@@ -744,6 +759,40 @@ try {
       .length,
     6,
     "No event oversell under concurrency",
+  );
+  sql(`insert into private.test_event_ticket_runtime default values;
+    insert into public.content_entries(id,slug,kind,title,status,market,starts_at)
+      values('${paidEvent}','qa-paid-${paidEvent}','event','Concurrent sandbox tickets','published','PH',now()+interval '5 days');
+    insert into private.event_admission_rules(event_id,capacity,approval_reference,updated_by)
+      values('${paidEvent}',2,'QA-CAPACITY','${admin}');
+    insert into private.test_event_ticket_policies(event_id,amount_minor,currency,terms,approval_reference,approved_by)
+      values('${paidEvent}',10000,'PHP','Synthetic ticket terms for concurrent testing.','QA-TEST-TICKETS','${admin}');`);
+  const ticketHolds = await Promise.all(
+    consultationUsers.map((id) =>
+      parallelSql(
+        `set role service_role;set statement_timeout='10s';select public.prepare_test_event_ticket('${paidEvent}','${id}','PH','https://example.invalid',10000);`,
+      ),
+    ),
+  );
+  assert.equal(
+    ticketHolds.filter((result) => result.code === 0).length,
+    2,
+    "Paid Checkout must reserve no more than two seats concurrently",
+  );
+  assert.equal(
+    ticketHolds.filter(
+      (result) =>
+        result.code !== 0 && result.error.includes("All seats are reserved"),
+    ).length,
+    6,
+    "The remaining concurrent Checkout attempts are refused",
+  );
+  assert.equal(
+    sql(
+      `select count(*) from public.event_registrations where event_id='${paidEvent}'`,
+    ),
+    "0",
+    "No seat hold grants check-in",
   );
   // A campaign's last two gift units must not be promised to eight concurrent
   // checkouts. Old quotes fail; no order silently loses an advertised gift.
@@ -922,11 +971,118 @@ try {
     ),
     beforeReceipt + 1,
   );
+  const backupDirectory = mkdtempSync(resolve(".cache/restore-rehearsal-"));
+  const publicKeyFile = join(backupDirectory, "fixture-public.pem");
+  const privateKeyFile = join(backupDirectory, "fixture-private.pem");
+  const keys = generateKeyPairSync("rsa", {
+    modulusLength: 3072,
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  });
+  writeFileSync(publicKeyFile, keys.publicKey, { mode: 0o600 });
+  writeFileSync(privateKeyFile, keys.privateKey, { mode: 0o600 });
+  const restoreDatabase = "riway_restore_" + randomUUID().replaceAll("-", "");
+  const altered = join(backupDirectory, "tampered-fixture.riwaybak");
+  let archive;
+  sql(`create database ${restoreDatabase};`);
+  try {
+    archive = await createBackup({
+      outputDirectory: backupDirectory,
+      series: "disposable",
+      publicKeyFile,
+      bin: binary("pg_dump"),
+      dumpArgs: [
+        "-h",
+        "127.0.0.1",
+        "-p",
+        String(port),
+        "-U",
+        "riway_test",
+        "-d",
+        "postgres",
+      ],
+    });
+    const destination = {
+      archive,
+      privateKeyFile,
+      expectedDigest: await archiveDigest(archive),
+      scratchDirectory: backupDirectory,
+      database: restoreDatabase,
+      port,
+      user: "riway_test",
+      restoreBin: binary("pg_restore"),
+      psqlBin: binary("psql"),
+    };
+    copyFileSync(archive, altered);
+    const file = openSync(altered, "r+");
+    try {
+      const position = statSync(altered).size - 1;
+      const original = readFileSync(altered).at(-1);
+      writeSync(file, Buffer.from([original ^ 1]), 0, 1, position);
+    } finally {
+      closeSync(file);
+    }
+    await assert.rejects(
+      restoreBackup({ ...destination, archive: altered }),
+      /recorded digest/i,
+    );
+    await assert.rejects(
+      restoreBackup({
+        ...destination,
+        archive: altered,
+        expectedDigest: await archiveDigest(altered),
+      }),
+      /authenticate|authentic/i,
+    );
+    assert.equal((await restoreBackup(destination)).series, "disposable");
+    const orderCount = sql("select count(*) from public.orders;");
+    const recovered = execFileSync(
+      binary("psql"),
+      [
+        "-h",
+        "127.0.0.1",
+        "-p",
+        String(port),
+        "-U",
+        "riway_test",
+        "-d",
+        restoreDatabase,
+        "-XAt",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-c",
+        "select (select count(*) from public.orders)||':'||(select relrowsecurity::text from pg_class where oid='public.orders'::regclass)||':'||has_function_privilege('anon','public.create_privacy_request(text,text,text)','execute')::text",
+      ],
+      {
+        encoding: "utf8",
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    ).trim();
+    assert.equal(recovered, `${orderCount}:true:false`);
+    await assert.rejects(restoreBackup(destination), /database must be empty/i);
+  } finally {
+    sql(`drop database ${restoreDatabase};`);
+    for (const file of [privateKeyFile, publicKeyFile, altered, archive].filter(
+      Boolean,
+    )) {
+      try {
+        unlinkSync(file);
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+    }
+  }
   console.log(
     JSON.stringify(
       {
         migrations: migrations.length,
         securitySuites: securitySuites.length,
+        encryptedBackupRestore: {
+          authenticated: true,
+          rejectsTampering: true,
+          restoredRowsAndAccessControls: true,
+        },
         parallelRefunds: {
           approvals: 8,
           accepted: 1,
@@ -957,6 +1113,12 @@ try {
           accepted: 2,
           capacity: 2,
           rejected: 6,
+        },
+        parallelPaidTicketReservations: {
+          attempted: 8,
+          held: 2,
+          rejected: 6,
+          unpaidRegistrations: 0,
         },
         parallelPrivacyRequests: {
           attempted: 4,

@@ -3,7 +3,7 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 import Link from "@/components/localized-link";
 import { browserDb } from "@/lib/supabase/browser";
 import { authErrorMessage } from "@/lib/auth-feedback";
-import { useLocale } from "./locale-provider";
+import { UiLinks, useLocale, useUi } from "./locale-provider";
 import { localizedHref } from "@/lib/locales";
 export function AuthForm({
   mode = "login",
@@ -13,6 +13,7 @@ export function AuthForm({
   signInTarget?: string;
 }) {
   const { locale } = useLocale();
+  const t = useUi();
   const statusId = useId();
   const [ready, setReady] = useState(false);
   useEffect(() => setReady(true), []);
@@ -37,7 +38,7 @@ export function AuthForm({
         // Authentication changes the cookie boundary. A document navigation
         // cannot reuse a signed-out redirect cached by Next route prefetching.
         navigating = true;
-        setMessage("Signed in. Opening your account…");
+        setMessage(t("authSignedIn"));
         window.location.replace(
           signInTarget ?? localizedHref("/account", locale),
         );
@@ -56,9 +57,7 @@ export function AuthForm({
           },
         });
         if (error) throw error;
-        setMessage(
-          "Check your email to confirm your account. This creates a website account; RIWAY membership requires a verified qualifying purchase.",
-        );
+        setMessage(t("authVerifyRegistration"));
       }
       if (mode === "reset") {
         const { error } = await client.auth.resetPasswordForEmail(email, {
@@ -68,9 +67,7 @@ export function AuthForm({
             encodeURIComponent(localizedHref("/auth/update-password", locale)),
         });
         if (error) throw error;
-        setMessage(
-          "If an account exists, a password reset email will arrive shortly.",
-        );
+        setMessage(t("authResetSent"));
       }
       if (mode === "update") {
         const { error } = await client.auth.updateUser({ password });
@@ -80,7 +77,7 @@ export function AuthForm({
       }
     } catch (error) {
       navigating = false;
-      setMessage(authErrorMessage(error, mode));
+      setMessage(authErrorMessage(error, mode, locale));
     } finally {
       if (!navigating) setBusy(false);
     }
@@ -95,7 +92,7 @@ export function AuthForm({
     >
       {mode !== "update" && (
         <label>
-          Email address
+          {t("authEmail")}
           <input
             aria-describedby={message ? statusId : undefined}
             name="email"
@@ -108,7 +105,7 @@ export function AuthForm({
       )}
       {mode !== "reset" && (
         <label>
-          Password
+          {t("authPassword")}
           <input
             aria-describedby={message ? statusId : undefined}
             name="password"
@@ -126,22 +123,32 @@ export function AuthForm({
         <label className="checkbox">
           <input type="checkbox" required />
           <span>
-            I have read the <Link href="/legal/privacy">privacy notice</Link>{" "}
-            and understand that this is a development platform.
+            <UiLinks
+              id="authPrivacyRegister"
+              links={{
+                privacy: (
+                  <Link href="/legal/privacy">{t("authPrivacyLink")}</Link>
+                ),
+              }}
+            />
           </span>
         </label>
       )}
       <button className="button" disabled={!ready || busy}>
         {!ready
-          ? "Loading sign-in…"
+          ? t("authLoading")
           : busy
-            ? "Please wait…"
-            : {
-                login: "Sign in",
-                register: "Create website account",
-                reset: "Send reset link",
-                update: "Update password",
-              }[mode]}
+            ? t("authWait")
+            : t(
+                (
+                  {
+                    login: "authSignIn",
+                    register: "authCreate",
+                    reset: "authSendReset",
+                    update: "authUpdate",
+                  } as const
+                )[mode],
+              )}
       </button>
       {message && (
         <p id={statusId} className="notice" role="status">
@@ -151,19 +158,19 @@ export function AuthForm({
       {mode === "login" && (
         <>
           <Link className="return-link" href="/auth/reset">
-            Forgot password?
+            {t("authForgot")}
           </Link>
           <p className="small">
-            New here?{" "}
+            {t("authNewHere")}{" "}
             <Link className="return-link" href="/auth/register">
-              Create an account
+              {t("authCreateLink")}
             </Link>
           </p>
         </>
       )}
       {mode !== "login" && (
         <Link className="return-link" href="/auth/login">
-          Return to sign in
+          {t("authReturn")}
         </Link>
       )}
     </form>
@@ -171,6 +178,7 @@ export function AuthForm({
 }
 export function SignOut() {
   const { locale } = useLocale();
+  const t = useUi();
   return (
     <button
       className="button button-outline"
@@ -179,7 +187,7 @@ export function SignOut() {
         if (!error) window.location.replace(localizedHref("/", locale));
       }}
     >
-      Sign out
+      {t("authSignOut")}
     </button>
   );
 }

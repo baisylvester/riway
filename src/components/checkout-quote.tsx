@@ -1,23 +1,29 @@
+"use client";
+
 import { money } from "@/lib/domain";
 import type { CommerceQuote } from "@/lib/commerce-checkout";
 import { BonusItems } from "./bonus-items";
+import { useUi } from "./locale-provider";
 export function CheckoutQuote({ quote }: { quote: CommerceQuote }) {
+  const t = useUi();
   return (
-    <div className="stack" aria-label="Current order total">
+    <div className="stack" aria-label={t("checkoutTotalLabel")}>
       {quote.fulfilment && (
         <div className="notice">
           {quote.fulfilment.method === "collection" ? (
             <>
-              <strong>Collection: {quote.fulfilment.name}</strong>
+              <strong>
+                {t("checkoutCollectionName", { name: quote.fulfilment.name })}
+              </strong>
               <p>
                 {quote.fulfilment.line1}, {quote.fulfilment.city},{" "}
                 {quote.fulfilment.postalCode}
               </p>
               <p>{quote.fulfilment.instructions}</p>
-              <p>No additional collection fee.</p>
+              <p>{t("checkoutCollectionFee")}</p>
             </>
           ) : (
-            "Delivery to the address entered at checkout."
+            t("checkoutDeliverySummary")
           )}
         </div>
       )}
@@ -25,27 +31,32 @@ export function CheckoutQuote({ quote }: { quote: CommerceQuote }) {
         <div className="order-row" key={item.productId}>
           <span>
             {item.name} × {item.quantity}
-            {item.packageOfferId && <small> · Package</small>}
+            {item.packageOfferId && <small> · {t("checkoutPackage")}</small>}
           </span>
           <span>
             {money(item.netMinor, quote.currency)}
             {item.discountMinor > 0 && (
               <small>
                 {" "}
-                · Discount {money(item.discountMinor, quote.currency)}
+                ·{" "}
+                {t("checkoutDiscount", {
+                  amount: money(item.discountMinor, quote.currency),
+                })}
               </small>
             )}
           </span>
         </div>
       ))}
       <div className="order-row">
-        <span>Subtotal</span>
+        <span>{t("checkoutSubtotal")}</span>
         <span>{money(quote.subtotalMinor, quote.currency)}</span>
       </div>
       <BonusItems items={quote.bonusItems} />
       {quote.refundPolicy && (
         <aside className="notice">
-          <h3>Return and refund terms · {quote.refundPolicy.version}</h3>
+          <h3>
+            {t("checkoutRefundTerms", { version: quote.refundPolicy.version })}
+          </h3>
           <p className="content-body">{quote.refundPolicy.terms}</p>
         </aside>
       )}
@@ -57,10 +68,12 @@ export function CheckoutQuote({ quote }: { quote: CommerceQuote }) {
           <span>−{money(quote.discountMinor, quote.currency)}</span>
         </div>
       )}
-      <p className="price">Total {money(quote.totalMinor, quote.currency)}</p>
-      <p className="small muted">
-        Prices, offer eligibility and stock are checked again when you continue.
+      <p className="price">
+        {t("checkoutTotal", {
+          amount: money(quote.totalMinor, quote.currency),
+        })}
       </p>
+      <p className="small muted">{t("checkoutRecheck")}</p>
     </div>
   );
 }

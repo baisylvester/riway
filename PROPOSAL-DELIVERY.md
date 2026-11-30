@@ -1,4 +1,20 @@
-# RIWAY proposal implementation handover — 26 November 2026
+# RIWAY proposal implementation evidence
+
+## Commerce integration — 30 November 2026
+
+Singapore PayNow is available to approved SGD orders through a dedicated Stripe test configuration. Checkout persists the selected method before opening a provider session. Settlement checks Stripe's canonical session and succeeded PayNow intent. The buyer order and market-scoped staff payment table identify PayNow test attempts. Credit-note publication now enforces the original issuer's tax and net limits across cumulative settled refunds, including when notes refer to different original documents for the same sale.
+
+Local checks passed 736 unit tests, the TypeScript check, a production Webpack build, 61 PostgreSQL migrations, 35 rollback suites and eight manual browser scenarios. Those scenarios use synthetic settlement evidence. Hosted PayNow QR payment, webhook and refund acceptance require an eligible Singapore Stripe test configuration. See [manual Singapore PayNow testing](MANUAL-SANDBOX.md#singapore-paynow) and [Stripe configuration](STRIPE.md#singapore-paynow-test-checkout).
+
+## Proposal gap implementation — 30 November 2026
+
+The current review branch is `feat/riway-proposal-gaps-20261130`, based on GitHub `main` at `6f3527023c767db1352e126eed3e1a240b351103`. The [gap assessment](PROPOSAL-GAPS.md) records the baseline, new implementation and outstanding approvals. This increment adds candidate transaction translations, approval-gated legacy redirects, privacy reminder restrictions, private billing documents, RIWAY refund evidence, Stripe sandbox renewals and event tickets, staging separation, market-scoped monitoring and encrypted backup and restore.
+
+On the disposable test environment, 726 unit tests and the production Webpack build passed with Node 24.22.3. A fresh PostgreSQL run passed 55 migrations and 33 rollback suites. Eight parallel paid ticket requests held two seats, refused six and created zero unpaid registrations. The four manual browser scenarios passed, including renewal success/decline and ticket seat holds/payment/refund. The encrypted restore rejected a changed archive and verified restored rows and access controls.
+
+The [handoff](handoff.md) records the additional Ninja Van sandbox adapter, approved Magazine links and opt-in worker incident emails. The latest unit suite passed 730 tests in 86 files. PostgreSQL verified 58 migrations and 34 suites, including carrier tracking and incident deduplication. A fresh desktop/mobile browser run passed 46 cases, and two separate Magazine cases passed. See [external dependencies](EXTERNAL-DEPENDENCIES.md) for hosted RIWAY, Stripe, courier, email and release acceptance.
+
+## Previous handover — 26 November 2026
 
 This candidate adds working customer, distributor and staff workflows to the latest merged application. It does **not** complete proposal BAI-RWY-2026-001 or establish production readiness. See the 100-row `PROPOSAL-MATRIX.md` for every requirement and `EXTERNAL-DEPENDENCIES.md` for the remaining code and inputs. No hosted migration, provider configuration, payment activation or commercial launch was performed for this candidate.
 

@@ -101,6 +101,7 @@ export const users = {
     manualBuyer: "81000000-0000-4000-8000-000000000007",
     manualSgStaff: "81000000-0000-4000-8000-000000000008",
     guest: "81000000-0000-4000-8000-000000000009",
+    manualSgBuyer: "81000000-0000-4000-8000-000000000010",
   }),
 };
 await pg.exec(`insert into auth.users(id,email,email_confirmed_at)values ${Object.entries(
@@ -489,8 +490,14 @@ const server = createServer((req, res) => {
           if (!["GET", "HEAD"].includes(req.method))
             throw new Error("Fixture method unavailable");
           const columns = url.searchParams.get("select") ?? "*";
+          const detailOrderColumns =
+            "id,market,currency,total_minor,status,payment_status,created_at,address,checkout_fulfilment,bonus_items";
           const orderItems =
-            table === "orders" && columns === "*,order_items(*)";
+            table === "orders" &&
+            (columns === "*,order_items(*)" ||
+              columns ===
+                detailOrderColumns +
+                  ",order_items(product_name,quantity,net_minor)");
           const productName =
             manual &&
             ["inventory", "product_offers"].includes(table) &&
@@ -575,14 +582,19 @@ const server = createServer((req, res) => {
             );
             return null;
           }
-          const sql = `select ${orderItems || productName || columns === "*" ? "*" : columns.split(",").map(identifier).join(",")} ${source}${order ? " order by " + order : ""} limit ${limit} offset ${offset}`;
+          const selected = orderItems
+            ? columns.split(",order_items(")[0]
+            : columns;
+          const sql = `select ${productName || selected === "*" ? "*" : selected.split(",").map(identifier).join(",")} ${source}${order ? " order by " + order : ""} limit ${limit} offset ${offset}`;
           const r = await tx.query(sql, values);
           if (orderItems) {
             // Exact allowlisted embedding only; both reads keep caller RLS.
             for (const row of r.rows)
               row.order_items = (
                 await tx.query(
-                  "select * from public.order_items where order_id=$1",
+                  selected === "*"
+                    ? "select * from public.order_items where order_id=$1"
+                    : "select product_name,quantity,net_minor from public.order_items where order_id=$1",
                   [row.id],
                 )
               ).rows;
@@ -672,6 +684,7 @@ const childOptions = {
     NEXT_PUBLIC_GA4_MEASUREMENT_ID: "",
     NEXT_PUBLIC_META_PIXEL_ID: "",
     UI_TRANSLATION_APPROVAL_REFERENCE: "SYNTHETIC-BROWSER-ONLY",
+    LEGACY_REDIRECTS_APPROVAL_REFERENCE: "SYNTHETIC-BROWSER-ONLY",
     UI_LOCALES_PH: "en,fil,ms,zh-CN",
     UI_LOCALES_SG: "en",
     UI_LOCALES_MY: "en,ms,zh-CN",

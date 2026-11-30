@@ -1,7 +1,7 @@
 import Link from "@/components/localized-link";
 import { notFound } from "next/navigation";
 import { session } from "@/lib/data";
-import { money } from "@/lib/domain";
+import { asMarket, money } from "@/lib/domain";
 import { orderFulfilmentSchema, orderStatusLabels } from "@/lib/fulfilment";
 import { FulfilmentTimeline } from "./fulfilment-timeline";
 import { FulfilmentForm } from "./fulfilment-form";
@@ -10,6 +10,7 @@ import { orderCancellationSchema } from "@/lib/cancellation";
 import { fulfilmentSnapshotSchema } from "@/lib/checkout-fulfilment";
 import { BonusItems } from "./bonus-items";
 import { OrderReturns } from "./order-returns";
+import { CourierTestShipment } from "./courier-test-shipment";
 
 type Address = Partial<
   Record<
@@ -106,6 +107,14 @@ export async function OrderFulfilmentAdmin({ orderId }: { orderId: string }) {
           </address>
         </div>
         <div className="stack">
+          <Link href={`/admin/billing?order=${orderId}`}>
+            Order billing documents
+          </Link>
+          <CourierTestShipment
+            order={orderId}
+            market={asMarket(order.market)}
+            staff
+          />
           {cancellation?.success && cancellation.data.orderId === orderId && (
             <CancelOrderForm cancellation={cancellation.data} staff />
           )}

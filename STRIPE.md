@@ -43,6 +43,14 @@ Stripe's supported merchant-country list currently includes Singapore/Malaysia a
 
 ## Secure setup
 
+### Singapore PayNow test checkout
+
+In a designated Stripe test account eligible for Singapore PayNow, enable PayNow in a dedicated payment-method configuration. Keep that configuration separate from the account's default. Set the server variable `STRIPE_PAYNOW_TEST_CONFIGURATION` to its `pmc_…` ID and use a test key and the four hosted Checkout webhook events below. The Singapore market must also meet the existing policy, price, stock and sponsor requirements. The checkout offers PayNow only for SGD totals from 0.50 to 200,000.00. The integration is limited to one-time test orders. [Stripe PayNow eligibility and limits](https://docs.stripe.com/payments/paynow)
+
+An order keeps its selected method and configuration after the first attempt. Confirmed settlement requires the provider's session and succeeded PayNow PaymentIntent to agree with the frozen order. Customer returns keep the order pending until the provider confirms its status. Clearing the variable disables new PayNow sessions. Leave the test key and the webhook configured to reconcile sessions already created.
+
+The local [manual sandbox](MANUAL-SANDBOX.md#singapore-paynow) exercises simulated outcomes. For merchant acceptance, use Stripe's hosted test flow to verify payment, expiry, a repeated signed webhook and a correctly routed approved refund. [Stripe Checkout fulfillment](https://docs.stripe.com/checkout/fulfillment)
+
 Run `npm run setup:providers` locally. Enter a Stripe test secret key and the designated Supabase service key in its loopback-only form; values are never returned to the browser. An existing endpoint's signing secret can also be entered. Never paste keys in chat/issues or put them in `NEXT_PUBLIC_*` variables.
 
 `node scripts/setup-stripe.mjs --configure-webhook` can create a sandbox endpoint for the exact configured site and save the returned secret in ignored `.env.local`. If an enabled endpoint already exists, enter its signing secret; the script does not rotate/delete it. The endpoint needs these events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`.

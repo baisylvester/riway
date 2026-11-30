@@ -1,15 +1,23 @@
-// Legacy URL redirect map for the public-launch SEO migration (audit G24).
-//
-// The map is intentionally empty: RIWAY has not yet supplied the inventory of
-// existing public URLs (the current official site, product pages and
-// campaign links). Add one entry per approved old path once that inventory is
-// agreed, then run the unit tests, which reject unsafe or conflicting entries.
-// Entries are permanent (308) redirects from an old same-site path to a
-// current route on this site; off-site destinations are not allowed here.
-
 export type LegacyRedirect = { source: string; destination: string };
 
-export const legacyRedirects: LegacyRedirect[] = [];
+// Public paths observed on the RIWAY company site and its older web archive.
+// Review the destination copy, especially the legal pages, before activation.
+export const legacyRedirects: LegacyRedirect[] = [
+  {
+    source: "/golden-deer-award",
+    destination: "/about#about-golden-deer-award",
+  },
+  { source: "/riway-foundation", destination: "/about#about-foundation" },
+  { source: "/babypegasus", destination: "/about#about-baby-pegasus" },
+  { source: "/contact", destination: "/support" },
+  { source: "/terms-of-use", destination: "/legal/terms" },
+  { source: "/privacy-policy", destination: "/legal/privacy" },
+  {
+    source: "/about-us/baby-pegasus",
+    destination: "/about#about-baby-pegasus",
+  },
+  { source: "/event", destination: "/events" },
+];
 
 const reserved = [
   "/api",
@@ -19,40 +27,63 @@ const reserved = [
   "/auth",
   "/checkout",
   "/operations",
+  "/distributor",
+  "/d",
+  "/fixture",
 ];
+const normalized = (path: string) =>
+  path.toLowerCase().replace(/\/+$/, "") || "/";
+const targetPath = (destination: string) =>
+  normalized(destination.split(/[?#]/, 1)[0]);
+const reservedPath = (path: string) =>
+  reserved.some((root) => path === root || path.startsWith(root + "/"));
+const hasDotSegment = (path: string) =>
+  path.split("/").some((segment) => segment === "." || segment === "..");
 
 export function validateLegacyRedirects(entries: LegacyRedirect[]) {
   const errors: string[] = [];
   const sources = new Set<string>();
+  const targets = new Set(
+    entries.map((entry) => targetPath(entry.destination)),
+  );
   for (const { source, destination } of entries) {
-    if (!/^\/[A-Za-z0-9._~%!$&'()*+,;=:@/-]{0,300}$/.test(source))
-      errors.push(`Invalid source path: ${source}`);
-    if (/[?#]/.test(source)) errors.push(`Source has a query/hash: ${source}`);
+    const key = normalized(source);
+    const target = targetPath(destination);
     if (
-      !/^\/(?!\/)[A-Za-z0-9._~%/-]{0,300}(\?[A-Za-z0-9=&_-]{0,200})?$/.test(
+      !/^\/(?!\/)[A-Za-z0-9._~/-]{1,300}$/.test(source) ||
+      source.includes("//") ||
+      hasDotSegment(source)
+    )
+      errors.push(`Invalid source path: ${source}`);
+    if (
+      !/^\/(?!\/)[A-Za-z0-9._~/-]{0,300}(?:\?[A-Za-z0-9=&_-]{1,200})?(?:#[A-Za-z][A-Za-z0-9_-]{0,120})?$/.test(
         destination,
-      )
+      ) ||
+      destination.split(/[?#]/, 1)[0].includes("//") ||
+      hasDotSegment(target)
     )
       errors.push(`Destination must be a same-site path: ${destination}`);
-    if (reserved.some((r) => source === r || source.startsWith(`${r}/`)))
-      errors.push(`Source overlaps an application route: ${source}`);
-    const key = source.toLowerCase().replace(/\/+$/, "") || "/";
+    if (reservedPath(key) || reservedPath(target))
+      errors.push(`Redirect overlaps an application route: ${source}`);
     if (sources.has(key)) errors.push(`Duplicate source: ${source}`);
     sources.add(key);
-    const target = destination.split("?")[0].replace(/\/+$/, "") || "/";
-    if (target.toLowerCase() === key) errors.push(`Redirect loop: ${source}`);
+    if (target === key) errors.push(`Redirect loop: ${source}`);
+    else if (targets.has(key)) errors.push(`Redirect chain through ${source}`);
   }
-  const targets = new Set(
-    entries.map((e) => e.destination.split("?")[0].replace(/\/+$/, "") || "/"),
-  );
-  for (const { source } of entries)
-    if (targets.has(source.replace(/\/+$/, "") || "/"))
-      errors.push(`Redirect chain through ${source}`);
   return errors;
 }
 
-/** Next.js redirects() entries; throws at build time on an invalid map. */
-export function nextRedirects(entries: LegacyRedirect[] = legacyRedirects) {
+export function approvedLegacyRedirects(
+  env: Record<string, string | undefined> = process.env,
+) {
+  return (env.LEGACY_REDIRECTS_APPROVAL_REFERENCE?.trim().length ?? 0) >= 5
+    ? legacyRedirects
+    : [];
+}
+
+export function nextRedirects(
+  entries: LegacyRedirect[] = approvedLegacyRedirects(),
+) {
   const errors = validateLegacyRedirects(entries);
   if (errors.length)
     throw new Error(`Invalid legacy redirects: ${errors.join("; ")}`);

@@ -1,9 +1,14 @@
 import { AuthPanel } from "@/components/auth-panel";
-export const metadata = { title: "Choose a new password" };
+import { Ui } from "@/components/locale-provider";
+import { localizedTitle } from "@/lib/locale-server";
+export const generateMetadata = () =>
+  localizedTitle("Choose a new password", "authUpdateTitle");
 export default function Update() {
   return (
     <section className="auth-container">
-      <h1>Choose a new password.</h1>
+      <h1>
+        <Ui id="authUpdateTitle" />
+      </h1>
       <AuthPanel mode="update" />
     </section>
   );

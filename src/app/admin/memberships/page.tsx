@@ -108,6 +108,9 @@ export default async function MembershipAdministration({
         Manage first-purchase qualification rules and verify paid membership
         applications against RIWAY’s records.
       </p>
+      <Link href="/admin/memberships/verify">
+        Review existing RIWAY member IDs
+      </Link>
       <p className="notice">
         Rule approval records the package, tier and enrolment documents. It does
         not open sales or confirm a member. Member pricing requires a verified

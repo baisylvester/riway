@@ -31,4 +31,5 @@ export async function runNotificationSchedule(env: NotificationEnvironment) {
       `Notification processing returned HTTP ${response.status}.`,
     );
   await response.body?.cancel();
+  return true as const;
 }

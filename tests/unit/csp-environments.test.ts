@@ -32,3 +32,15 @@ it("permits the exact local Auth fixture only in the manual build", async () => 
   vi.stubEnv("CLOUDFLARE_BUILD", "1");
   expect(await contentSecurityPolicy()).not.toContain(fixture);
 });
+it("allows only the explicitly selected Supabase project in a hosted staging build", async () => {
+  const isolated = "https://abcdefghijklmnopqrst.supabase.co";
+  vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", isolated);
+  vi.stubEnv("CLOUDFLARE_BUILD", "1");
+  const policy = await contentSecurityPolicy();
+  expect(policy).toContain(isolated);
+  expect(policy).not.toContain("https://skiimthwadramxdzhgoy.supabase.co");
+  vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", isolated + " https://example.invalid");
+  expect(await contentSecurityPolicy()).not.toContain(
+    "https://example.invalid",
+  );
+});

@@ -2,6 +2,362 @@ import { expect, test } from "@playwright/test";
 
 const consoleUrl = "http://127.0.0.1:4682/fixture/manual";
 
+test("a Singapore sandbox buyer sees PayNow processing, settlement and expiry", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    process.env.RIWAY_MANUAL_SANDBOX !== "1" ||
+      testInfo.project.name !== "chromium",
+    "Requires the disposable manual sandbox.",
+  );
+  await page.goto(consoleUrl);
+  await page
+    .getByRole("button", { name: "SG sandbox buyer", exact: true })
+    .click();
+  await page.goto(consoleUrl);
+  const action = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  const status = page.getByRole("status");
+  async function create() {
+    await page.getByLabel("Accept synthetic Singapore Terms of Sale").check();
+    await action("Create synthetic PayNow order");
+    await expect(status).toContainText("Created synthetic PayNow order");
+    const id = (await status.innerText()).match(/[a-f0-9-]{36}/)?.[0];
+    expect(id).toBeTruthy();
+    await page.getByLabel("PayNow order").selectOption(id!);
+    return id;
+  }
+  const paid = await create();
+  await action("Simulate unpaid PayNow return");
+  await expect(status).toContainText("processing.");
+  await page.goto(`/account/orders/${paid}?payment=return`);
+  await expect(
+    page
+      .getByRole("main")
+      .getByText("Test payment · Stripe · PayNow: processing", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Payment: pending", { exact: false }).first(),
+  ).toBeVisible();
+  await page.goto(consoleUrl);
+  await page.getByLabel("PayNow order").selectOption(paid!);
+  await action("Simulate confirmed PayNow payment");
+  await expect(status).toContainText("paid.");
+  await page.getByLabel("PayNow order").selectOption(paid!);
+  await action("Simulate confirmed PayNow payment");
+  await expect(status).toContainText("duplicate.");
+  await page.goto(`/account/orders/${paid}`);
+  await expect(
+    page
+      .getByRole("main")
+      .getByText("Test payment · Stripe · PayNow: paid", { exact: true }),
+  ).toBeVisible();
+  await page.goto(consoleUrl);
+  const expired = await create();
+  await action("Simulate PayNow expiry");
+  await expect(status).toContainText("expired.");
+  await page.goto(`/account/orders/${expired}`);
+  await expect(
+    page
+      .getByRole("main")
+      .getByText("Test payment · Stripe · PayNow: expired", { exact: true }),
+  ).toBeVisible();
+  await page.goto(consoleUrl);
+  await action("SG staff with MFA");
+  await page.goto("/admin/payments");
+  await expect(
+    page.getByRole("row").filter({ hasText: paid!.slice(0, 8).toUpperCase() }),
+  ).toContainText("PayNow");
+  await page.goto(consoleUrl);
+  await action("PH reviewer with MFA");
+  await page.goto("/admin/payments");
+  await expect(
+    page.getByRole("row").filter({ hasText: paid!.slice(0, 8).toUpperCase() }),
+  ).toHaveCount(0);
+});
+
+test("staff reconcile RIWAY acceptance after an ambiguous compensation delivery", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    process.env.RIWAY_MANUAL_SANDBOX !== "1" ||
+      testInfo.project.name !== "chromium",
+    "Requires the disposable manual sandbox.",
+  );
+  await page.goto(consoleUrl);
+  await page
+    .getByRole("button", { name: "PH reviewer with MFA", exact: true })
+    .click();
+  await page.goto(consoleUrl);
+  await page
+    .getByRole("button", { name: "Simulate compensation timeout" })
+    .click();
+  const status = page.getByRole("status");
+  await expect(status).toContainText("Simulated retry");
+  const id = (await status.innerText()).match(/ ([a-f0-9-]{36})\./)?.[1];
+  expect(id).toBeTruthy();
+  await page.goto(`/admin/compensation/acknowledgements?event=${id}`);
+  const article = page
+    .getByRole("main")
+    .getByRole("article")
+    .filter({ visible: true });
+  const external = await article.locator("code").innerText();
+  const facts = (await article.getByText(/^Frozen total/).innerText()).match(
+    /Frozen total ([0-9]+) minor units · (PHP|SGD|MYR)/,
+  );
+  expect(facts).toBeTruthy();
+  await article
+    .getByLabel("External reference on the RIWAY record")
+    .fill(external);
+  await article
+    .getByLabel("Total in minor units on the RIWAY record")
+    .fill(facts![1]);
+  await article
+    .getByLabel("Currency on the RIWAY record")
+    .selectOption(facts![2]);
+  await article
+    .getByLabel("RIWAY acknowledgement reference")
+    .fill("SYNTHETIC-RIWAY-RECOVERY");
+  await article.getByRole("checkbox").check();
+  await article
+    .getByRole("button", { name: "Record RIWAY acknowledgement" })
+    .click();
+  await expect(article.getByText(/· acknowledged$/)).toBeVisible();
+  await expect(
+    article.getByRole("button", { name: "Record RIWAY acknowledgement" }),
+  ).toHaveCount(0);
+});
+
+test("existing RIWAY member review matches the owner code and verified sponsor", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    process.env.RIWAY_MANUAL_SANDBOX !== "1" ||
+      testInfo.project.name !== "chromium",
+    "Requires a fresh disposable manual sandbox.",
+  );
+  async function signIn(name: string) {
+    await page.goto(consoleUrl);
+    await page.getByRole("button", { name, exact: true }).click();
+  }
+  await signIn("Existing customer");
+  await page.goto("/account/membership/verify");
+  const panel = page.getByRole("main");
+  await panel.getByLabel("RIWAY member ID").fill("QA-EXISTING-RIWAY-01");
+  await panel.getByRole("checkbox").check();
+  await panel.getByRole("button", { name: "Request verification" }).click();
+  const code = panel.locator("code").filter({ visible: true });
+  await expect(code).toHaveText(/^[a-f0-9]{32}$/);
+  const challenge = await code.innerText();
+
+  await signIn("PH reviewer with MFA");
+  await page.goto("/admin/memberships/verify");
+  const claim = panel
+    .getByRole("article")
+    .filter({ hasText: "QA-EXISTING-RIWAY-01" });
+  await expect(claim).toBeVisible();
+  await expect(claim.getByText(challenge)).toHaveCount(0);
+  const form = claim.getByRole("button", {
+    name: "Record verified RIWAY identity",
+  });
+  await claim
+    .getByLabel("Code received through the approved identity check")
+    .fill(challenge);
+  await claim
+    .getByLabel("RIWAY member ID from the member record")
+    .fill("QA-EXISTING-RIWAY-01");
+  await claim.getByLabel("Authoritative sponsor ID").fill("QA-UNKNOWN-SPONSOR");
+  await claim
+    .getByLabel("RIWAY verification reference")
+    .fill("QA-RIWAY-IDENTITY-EVIDENCE");
+  await claim.getByRole("checkbox").check();
+  await form.click();
+  await expect(claim.getByText(/RIWAY placement differs/)).toBeVisible();
+  await claim
+    .getByLabel("Code received through the approved identity check")
+    .fill(challenge);
+  await claim
+    .getByLabel("RIWAY member ID from the member record")
+    .fill("QA-EXISTING-RIWAY-01");
+  await claim.getByLabel("Authoritative sponsor ID").fill("QA-BROWSER");
+  await claim
+    .getByLabel("RIWAY verification reference")
+    .fill("QA-RIWAY-IDENTITY-EVIDENCE");
+  await claim.getByRole("checkbox").check();
+  await form.click();
+  await expect(
+    panel.getByText("No pending claims on this page."),
+  ).toBeVisible();
+
+  await signIn("Existing customer");
+  await page.goto("/account/membership/verify");
+  await expect(
+    panel.getByText("Existing RIWAY identity verified", { exact: true }),
+  ).toBeVisible();
+  await expect(panel.getByText("QA-BROWSER", { exact: true })).toBeVisible();
+  await expect(code).toHaveCount(0);
+  await page.goto("/account/membership");
+  await expect(
+    panel.getByText(/No confirmed RIWAY membership is linked/),
+  ).toBeVisible();
+});
+
+test("courier sandbox shows owner tracking and private waybills", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    process.env.RIWAY_MANUAL_SANDBOX !== "1" ||
+      testInfo.project.name !== "chromium",
+    "Requires one fresh manual sandbox with disposable identities.",
+  );
+  async function signIn(name: string) {
+    await page.goto(consoleUrl);
+    await page.getByRole("button", { name, exact: true }).click();
+    await page.goto(consoleUrl);
+  }
+  await signIn("Existing customer");
+  await page.locator('select[name="product"]').selectOption("standard");
+  await page.getByLabel("Accept synthetic Terms of Sale").check();
+  await page.getByRole("button", { name: "Create pending order" }).click();
+  const status = page.getByRole("status");
+  await expect(status).toContainText("Created pending order");
+  const order = (await status.innerText()).match(/order ([a-f0-9-]{36})/)?.[1];
+  expect(order).toBeTruthy();
+  await page.locator('select[name="order"]').selectOption(order!);
+  await page.getByRole("button", { name: "Simulate payment" }).click();
+  await expect(status).toContainText(": paid.");
+  await signIn("PH reviewer with MFA");
+  async function carrierAction(name: string, message: string) {
+    await page.getByLabel("Courier order").selectOption(order!);
+    await page.getByRole("button", { name, exact: true }).click();
+    await expect(status).toContainText(message);
+  }
+  await carrierAction("Reserve synthetic courier shipment", ": accepted.");
+  await carrierAction(
+    "Save synthetic courier waybill",
+    "A signed ready status is required",
+  );
+  await carrierAction("Simulate carrier ready for pickup", "ready: recorded.");
+  await carrierAction(
+    "Save synthetic courier waybill",
+    "Synthetic waybill saved.",
+  );
+  await carrierAction(
+    "Simulate delivery exception",
+    "delivery_exception: recorded.",
+  );
+  await page.goto(`/admin/orders?order=${order}`);
+  const waybill = await page
+    .getByRole("link", { name: "Download the sandbox waybill" })
+    .getAttribute("href");
+  const shared = await page.request.get(waybill!);
+  expect(shared.status()).toBe(200);
+  expect(shared.headers()["content-disposition"]).toContain("attachment");
+  expect((await shared.body()).toString()).toMatch(/^%PDF-/);
+  await signIn("Existing customer");
+  await page.goto(`/account/orders/${order}`);
+  await expect(
+    page
+      .getByText("Delivery needs attention", { exact: true })
+      .filter({ visible: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/Tracking reference NINJA/).filter({ visible: true }),
+  ).toBeVisible();
+  expect((await page.request.get(waybill!)).status()).toBe(404);
+});
+
+test("paid event sandbox holds capacity, confirms once, and reconciles refunds", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    process.env.RIWAY_MANUAL_SANDBOX !== "1" ||
+      testInfo.project.name !== "chromium",
+    "Requires one fresh manual sandbox with disposable identities.",
+  );
+  async function signIn(name: string) {
+    await page.goto(consoleUrl);
+    await page.getByRole("button", { name, exact: true }).click();
+    await page.goto(consoleUrl);
+  }
+  await signIn("PH reviewer with MFA");
+  await page.getByRole("link", { name: "Staff event ticket ledger" }).click();
+  const main = page.getByRole("main");
+  const capacity = main
+    .locator("form")
+    .filter({ has: page.getByRole("button", { name: "Approve capacity" }) });
+  await capacity.getByLabel("Capacity", { exact: true }).fill("1");
+  await capacity.getByLabel("Approval reference").fill("SYNTHETIC-QA-CAPACITY");
+  await capacity.getByRole("button", { name: "Approve capacity" }).click();
+  await expect(
+    main.getByText("Capacity approved.", { exact: true }),
+  ).toBeVisible();
+  const terms = main.locator("form").filter({
+    has: page.getByRole("button", { name: "Approve sandbox ticket sales" }),
+  });
+  await terms.getByLabel("Test price in market currency").fill("100.00");
+  await terms
+    .getByLabel("Reviewed ticket terms")
+    .fill("Synthetic sandbox tickets for one event attendee.");
+  await terms.getByLabel("Approval reference").fill("SYNTHETIC-QA-TICKET");
+  await terms.getByRole("checkbox").check();
+  await terms
+    .getByRole("button", { name: "Approve sandbox ticket sales" })
+    .click();
+  await expect(
+    main.getByText(/Approval SYNTHETIC-QA-TICKET · 0 ticket records/),
+  ).toBeVisible();
+  await signIn("First-time buyer");
+  await page.getByRole("link", { name: "Synthetic paid event" }).click();
+  await expect(
+    main.getByRole("heading", { name: "Sandbox ticket" }),
+  ).toBeVisible();
+  await page.goto(consoleUrl);
+  await page
+    .getByLabel("I accept the ticket terms shown on the event page.")
+    .check();
+  await page.getByRole("button", { name: "Reserve synthetic ticket" }).click();
+  const status = page.getByRole("status");
+  await expect(status).toContainText(/Synthetic ticket .+: pending\./);
+  const held = await status.innerText();
+  await page
+    .getByLabel("I accept the ticket terms shown on the event page.")
+    .check();
+  await page.getByRole("button", { name: "Reserve synthetic ticket" }).click();
+  await expect(status).toHaveText(held);
+  await signIn("Existing customer");
+  await page
+    .getByLabel("I accept the ticket terms shown on the event page.")
+    .check();
+  await page.getByRole("button", { name: "Reserve synthetic ticket" }).click();
+  await expect(status).toHaveText("All seats are reserved");
+  await signIn("First-time buyer");
+  await page
+    .getByRole("button", { name: "Simulate test ticket payment" })
+    .click();
+  await expect(status).toContainText(/Synthetic ticket .+: paid\./);
+  await page
+    .getByRole("button", { name: "Simulate test ticket payment" })
+    .click();
+  await expect(status).toContainText(/Synthetic ticket .+: paid\./);
+  await page.getByRole("link", { name: "Synthetic paid event" }).click();
+  await expect(
+    main.getByText("Payment verified · ticket confirmed"),
+  ).toBeVisible();
+  await expect(main.getByText("1 registered / 1 places")).toBeVisible();
+  await signIn("PH reviewer with MFA");
+  await page
+    .getByRole("button", { name: "Simulate verified full ticket refund" })
+    .click();
+  await expect(status).toContainText(/Synthetic ticket .+: refunded\./);
+  await signIn("First-time buyer");
+  await page.getByRole("link", { name: "Synthetic paid event" }).click();
+  await expect(
+    main.getByText("Refund verified · registration cancelled"),
+  ).toBeVisible();
+  await expect(main.getByText("0 registered / 1 places")).toBeVisible();
+});
+
 test("manual sandbox supports real referral, sandbox settlement and staff isolation", async ({
   page,
   request,
@@ -145,12 +501,10 @@ test("a customer receives one queued reminder and settles a due replenishment or
     .getByText("Approve a product schedule", { exact: true })
     .filter({ visible: true })
     .click();
-  const approval = main
-    .locator("form")
-    .filter({
-      has: page.getByRole("button", { name: "Approve schedule terms" }),
-      visible: true,
-    });
+  const approval = main.locator("form").filter({
+    has: page.getByRole("button", { name: "Approve schedule terms" }),
+    visible: true,
+  });
   await approval
     .getByLabel("Approved product")
     .selectOption({ label: "Synthetic qualifying goods" });
@@ -168,6 +522,31 @@ test("a customer receives one queued reminder and settles a due replenishment or
     .click();
   await expect(
     main.getByRole("heading", { name: "Synthetic qualifying goods" }),
+  ).toBeVisible();
+  const mandatePolicy = main
+    .locator("details:visible")
+    .filter({ hasText: "Sandbox payment mandate" });
+  await mandatePolicy
+    .getByText("Sandbox payment mandate", { exact: true })
+    .click();
+  await mandatePolicy.getByLabel("Maximum total per renewal").fill("2.00");
+  await mandatePolicy.getByLabel("Mandate terms version").fill("SYNTHETIC-M1");
+  await mandatePolicy
+    .getByLabel("Approved sandbox mandate terms")
+    .fill(
+      "Synthetic authorization for the sandbox payment test up to the approved maximum.",
+    );
+  await mandatePolicy
+    .getByLabel("Approval reference", { exact: true })
+    .fill("SYNTHETIC-PAYMENT-CAP");
+  await mandatePolicy.getByRole("checkbox").check();
+  await mandatePolicy
+    .getByRole("button", { name: "Approve sandbox mandate terms" })
+    .click();
+  await expect(
+    main.getByText(
+      "SYNTHETIC-M1 · up to ₱2.00 per cycle · SYNTHETIC-PAYMENT-CAP",
+    ),
   ).toBeVisible();
   await page.goto("/admin/distributors");
   const product = main.getByRole("row").filter({
@@ -263,4 +642,50 @@ test("a customer receives one queued reminder and settles a due replenishment or
   await expect(
     main.getByRole("link", { name: "Review renewal", exact: true }),
   ).toHaveCount(0);
+
+  const mandate = main.getByRole("checkbox", {
+    name: /I authorize the sandbox payment method/,
+  });
+  await mandate.check();
+  await main
+    .getByRole("button", { name: "Set up a test payment method" })
+    .click();
+  await expect(
+    main.getByText("Waiting for Stripe sandbox verification.", { exact: true }),
+  ).toBeVisible();
+  await page.goto(consoleUrl);
+  await page
+    .getByRole("button", { name: "Simulate verified Stripe setup" })
+    .click();
+  await expect(status).toContainText("Synthetic setup status: authorized");
+  await page.getByRole("button", { name: "Make next renewal due" }).click();
+  await page
+    .getByRole("button", { name: "Simulate automatic renewal payment" })
+    .click();
+  await expect(status).toContainText(/Synthetic automatic renewal .+: paid\./);
+  await page
+    .getByRole("button", { name: "Simulate automatic renewal payment" })
+    .click();
+  await expect(status).toContainText("No automatic test payment is ready");
+  await page.getByRole("button", { name: "Make next renewal due" }).click();
+  await page
+    .getByRole("button", { name: "Simulate automatic renewal decline" })
+    .click();
+  await expect(status).toContainText(
+    /Synthetic automatic renewal .+: failed\./,
+  );
+  await expect(
+    page.getByRole("row").filter({ hasText: "test_renewal_payment_failed" }),
+  ).toContainText("pending");
+  await page.getByRole("link", { name: "Your schedules" }).click();
+  await expect(
+    main.getByText(/Stripe could not complete the sandbox payment/),
+  ).toBeVisible();
+  await main
+    .getByRole("checkbox", { name: /revoke this sandbox authorization/ })
+    .check();
+  await main.getByRole("button", { name: "Revoke sandbox mandate" }).click();
+  await expect(
+    main.getByRole("button", { name: "Set up a test payment method" }),
+  ).toBeVisible();
 });

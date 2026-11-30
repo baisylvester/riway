@@ -1,5 +1,8 @@
 "use client";
 import { useId, useRef, useState, type FormEvent } from "react";
+import Link from "@/components/localized-link";
+import { UiLinks, useUi } from "@/components/locale-provider";
+import type { UiKey } from "@/lib/ui-dictionaries";
 import { useStore } from "./store-provider";
 import { markets, type Market } from "@/lib/domain";
 import {
@@ -18,10 +21,20 @@ import {
   type Gateway,
 } from "./payment-method";
 import type { ChannelGroup, XenditChannel } from "@/lib/xendit-channels";
+import { payNowAmountEligible } from "@/lib/paynow";
 import type {
   CheckoutFulfilment,
   ServiceCentre,
 } from "@/lib/checkout-fulfilment";
+
+const addressFields = [
+  { name: "full_name", label: "checkoutName", autocomplete: "name" },
+  { name: "phone", label: "checkoutPhone", autocomplete: "tel" },
+  { name: "line1", label: "checkoutStreet", autocomplete: "address-line1" },
+  { name: "city", label: "checkoutCity", autocomplete: "address-level2" },
+  { name: "postal_code", label: "checkoutPostal", autocomplete: "postal-code" },
+] as const;
+
 export function Checkout({
   market,
   centres = [],
@@ -39,6 +52,7 @@ export function Checkout({
     mode: string;
     message: string;
     termsVersion?: string;
+    payNow?: boolean;
   };
   xendit?: {
     enabled: boolean;
@@ -47,6 +61,7 @@ export function Checkout({
     channels: XenditChannel[];
   };
 }) {
+  const t = useUi();
   const gateways: Gateway[] = [
     ...(payment.enabled ? (["stripe"] as const) : []),
     ...(xendit.enabled ? (["xendit"] as const) : []),
@@ -63,7 +78,9 @@ export function Checkout({
   const statusId = useId();
   const attempt = useRef({ payload: "", key: "" });
   const { items } = useStore(),
-    [message, setMessage] = useState(""),
+    [message, setMessage] = useState<
+      { key: UiKey } | { english: string } | null
+    >(null),
     [busy, setBusy] = useState(false);
   const [code, setCode] = useState("");
   const [fulfilment, setFulfilment] = useState<CheckoutFulfilment>({
@@ -86,7 +103,7 @@ export function Checkout({
     const selected = quoteSelection(market, items, code, fulfilment);
     const selectedFingerprint = JSON.stringify(selected);
     setBusy(true);
-    setMessage("");
+    setMessage(null);
     setQuoted(null);
     try {
       const response = await fetch("/api/checkout/quote", {
@@ -95,25 +112,28 @@ export function Checkout({
         body: JSON.stringify(selected),
       });
       const body = await response.json();
-      if (!response.ok)
-        throw Error(
-          body.error?.message ?? "The current total could not be reviewed.",
-        );
-      const result = commerceQuoteSchema.safeParse(body);
-      if (!result.success || result.data.market !== market)
-        throw Error("The order review could not be verified.");
-      if (sequence === quoteRequest.current) {
-        setQuoted({ fingerprint: selectedFingerprint, quote: result.data });
-        setMessage("Review the current total before continuing to payment.");
+      if (sequence !== quoteRequest.current) return;
+      if (!response.ok) {
+        if (response.status === 401)
+          setMessage({ key: "checkoutReviewSignIn" });
+        else if (body.error?.code === "quote_unavailable")
+          setMessage({ key: "checkoutReviewRefused" });
+        else if (typeof body.error?.message === "string")
+          setMessage({ english: body.error.message });
+        else setMessage({ key: "checkoutReviewError" });
+        return;
       }
-    } catch (error) {
+      const result = commerceQuoteSchema.safeParse(body);
+      if (!result.success || result.data.market !== market) {
+        setMessage({ key: "checkoutReviewInvalid" });
+        return;
+      }
+      setQuoted({ fingerprint: selectedFingerprint, quote: result.data });
+      setMessage({ key: "checkoutReviewReady" });
+    } catch {
       if (sequence === quoteRequest.current) {
         setQuoted(null);
-        setMessage(
-          error instanceof Error
-            ? error.message
-            : "Order review could not be reached. Please try again.",
-        );
+        setMessage({ key: "checkoutReviewUnavailable" });
       }
     } finally {
       if (sequence === quoteRequest.current) setBusy(false);
@@ -127,17 +147,24 @@ export function Checkout({
     }
     const selection = enabled ? selectionPayload(method) : undefined;
     if (selection === null) {
-      setMessage("Choose a payment method and bank before continuing.");
+      setMessage({ key: "checkoutChoosePayment" });
+      return;
+    }
+    if (
+      selection?.gateway === "stripe" &&
+      selection.method === "paynow" &&
+      (!payment.payNow ||
+        !currentQuote ||
+        !payNowAmountEligible(currentQuote.totalMinor))
+    ) {
+      setMessage({ key: "checkoutChoosePayment" });
       return;
     }
     setBusy(true);
     const f = new FormData(e.currentTarget);
     try {
       const address = Object.fromEntries(
-        ["full_name", "phone", "line1", "city", "postal_code"].map((k) => [
-          k,
-          f.get(k),
-        ]),
+        addressFields.map(({ name }) => [name, f.get(name)]),
       );
       const payload = {
         market,
@@ -190,14 +217,13 @@ export function Checkout({
         }
       }
       setMessage(
-        d.error?.message ??
-          "Payment is not confirmed here. Check your orders before trying again.",
+        typeof d.error?.message === "string"
+          ? { english: d.error.message }
+          : { key: "checkoutPaymentUnconfirmed" },
       );
       if (enabled && r.status === 409) setQuoted(null);
     } catch {
-      setMessage(
-        "Checkout could not be reached. Check your orders before trying again.",
-      );
+      setMessage({ key: "checkoutUnreachable" });
     } finally {
       setBusy(false);
     }
@@ -218,9 +244,9 @@ export function Checkout({
         }))}
       />
       <div className="panel stack">
-        <h2>Delivery details</h2>
+        <h2>{t("checkoutDeliveryDetails")}</h2>
         <label>
-          Receive your order
+          {t("checkoutReceive")}
           <select
             value={fulfilment.method}
             onChange={(e) => {
@@ -232,16 +258,16 @@ export function Checkout({
               );
             }}
           >
-            <option value="delivery">Delivery</option>
+            <option value="delivery">{t("checkoutDelivery")}</option>
             {centres.length > 0 && (
-              <option value="collection">Collect from a service centre</option>
+              <option value="collection">{t("checkoutCollection")}</option>
             )}
           </select>
         </label>
         {fulfilment.method === "collection" && (
           <>
             <label>
-              Service centre
+              {t("checkoutCentre")}
               <select
                 value={fulfilment.centreId}
                 onChange={(e) => {
@@ -266,66 +292,59 @@ export function Checkout({
                   {centre.postal_code}
                 </p>
                 <p className="content-body">{centre.instructions}</p>
-                <p>
-                  No additional collection fee. Payment is completed online
-                  before collection.
-                </p>
+                <p>{t("checkoutCollectionPayment")}</p>
               </div>
             )}
           </>
         )}
         <p className="muted small">
-          {[payment.message, xendit.enabled ? xendit.message : ""]
-            .filter(Boolean)
-            .join(" ")}
+          {payment.mode === "disabled" ? (
+            t("checkoutDisabled")
+          ) : (
+            <span lang="en">{payment.message}</span>
+          )}
+          {xendit.enabled && (
+            <>
+              {" "}
+              <span lang="en">{xendit.message}</span>
+            </>
+          )}
         </p>
         <div className="form-grid">
-          {[
-            ["full_name", "Full name"],
-            ["phone", "Phone"],
-            ["line1", "Street address"],
-            ["city", "City"],
-            ["postal_code", "Postal code"],
-          ]
+          {addressFields
             .filter(
-              ([name]) =>
+              ({ name }) =>
                 fulfilment.method === "delivery" ||
                 ["full_name", "phone"].includes(name),
             )
-            .map(([name, label]) => (
+            .map(({ name, label, autocomplete }) => (
               <label key={name} className={name === "line1" ? "full" : ""}>
-                {label}
+                {t(label)}
                 <input
                   aria-describedby={message ? statusId : undefined}
                   name={name}
                   required
-                  autoComplete={
-                    {
-                      full_name: "name",
-                      phone: "tel",
-                      line1: "address-line1",
-                      city: "address-level2",
-                      postal_code: "postal-code",
-                    }[name]
-                  }
+                  autoComplete={autocomplete}
                   maxLength={name === "line1" ? 200 : 100}
                 />
               </label>
             ))}
           <label>
-            Delivery country
+            {t("checkoutCountry")}
             <input readOnly value={markets[market].name} />
           </label>
         </div>
       </div>
       <aside className="panel stack">
-        <h2>Order review</h2>
+        <h2>{t("checkoutOrderReview")}</h2>
         <p>
-          {items.length} product{" "}
-          {items.length === 1 ? "selection" : "selections"}
+          {t(
+            items.length === 1 ? "checkoutSelectionOne" : "checkoutSelections",
+            { count: items.length },
+          )}
         </p>
         <label>
-          Voucher code (optional)
+          {t("checkoutVoucher")}
           <input
             name="promotionCode"
             value={code}
@@ -335,16 +354,14 @@ export function Checkout({
             autoComplete="off"
           />
         </label>
-        <p className="small muted">
-          One eligible voucher can be used per order.
-        </p>
+        <p className="small muted">{t("checkoutVoucherLimit")}</p>
         <button
           type="button"
           className="button button-outline"
           disabled={busy || !items.length}
           onClick={() => void review()}
         >
-          Review current total
+          {t("checkoutReviewTotal")}
         </button>
         {currentQuote && <CheckoutQuote quote={currentQuote} />}
         {currentQuote?.membership && (
@@ -358,46 +375,53 @@ export function Checkout({
             gateways={gateways}
             channels={xendit.channels}
             totalMinor={currentQuote.totalMinor}
+            payNow={payment.payNow}
             value={method}
             onChange={setMethod}
             disabled={busy}
           />
         )}
         {!currentQuote && quoted && (
-          <p className="notice">
-            Your selection changed. Review the current total again.
-          </p>
+          <p className="notice">{t("checkoutChanged")}</p>
         )}
         <div className="notice">
-          {enabled
-            ? "Market approval, verified sponsor, approved pricing and stock are checked before payment opens. Card, wallet and bank details are entered only on Stripe or Xendit, never on RIWAY."
-            : "Sales are closed pending policy and regulatory approvals. No card details or payment are collected."}{" "}
-          No approved therapeutic claims.
+          {t(enabled ? "checkoutReadyNotice" : "checkoutClosedNotice")}{" "}
+          <span lang="en">No approved therapeutic claims.</span>
         </div>
         <label className="checkbox">
           <input name="terms" type="checkbox" required />
           <span>
             {enabled ? (
-              <>
-                I accept the <a href="/legal/terms">Terms of Sale</a> and{" "}
-                <a href="/legal/conduct">Code of Conduct</a>.
-              </>
+              <UiLinks
+                id="checkoutConsent"
+                links={{
+                  terms: <Link href="/legal/terms">{t("checkoutTerms")}</Link>,
+                  conduct: (
+                    <Link href="/legal/conduct">{t("checkoutConduct")}</Link>
+                  ),
+                }}
+              />
             ) : (
-              "I understand ordering is unavailable and these are draft terms for review."
+              t("checkoutDraftConsent")
             )}
           </span>
         </label>
         <button className="button" disabled={busy || !items.length}>
           {busy
-            ? "Checking…"
+            ? t("checkoutChecking")
             : !enabled
-              ? "Check ordering availability"
+              ? t("checkoutCheck")
               : method.gateway === "xendit"
-                ? "Continue to Xendit"
-                : "Continue to Stripe"}
+                ? t("checkoutContinueXendit")
+                : t("checkoutContinueStripe")}
         </button>
         <p id={statusId} role="status">
-          {message}
+          {message &&
+            ("key" in message ? (
+              t(message.key)
+            ) : (
+              <span lang="en">{message.english}</span>
+            ))}
         </p>
       </aside>
     </form>

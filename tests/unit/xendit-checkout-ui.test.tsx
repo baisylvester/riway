@@ -20,12 +20,14 @@ const ph = xenditChannels.PH.filter((c) =>
 const picker = (
   value: Parameters<typeof PaymentMethodPicker>[0]["value"],
   total = 100000,
+  payNow = false,
 ) =>
   renderToStaticMarkup(
     <PaymentMethodPicker
       gateways={["stripe", "xendit"]}
       channels={ph}
       totalMinor={total}
+      payNow={payNow}
       value={value}
       onChange={vi.fn()}
     />,
@@ -71,6 +73,25 @@ describe("payment method picker", () => {
     expect(selectionPayload({ gateway: "stripe", channel: "GCASH" })).toEqual({
       gateway: "stripe",
     });
+    expect(selectionPayload({ gateway: "stripe", channel: "paynow" })).toEqual({
+      gateway: "stripe",
+      method: "paynow",
+    });
+  });
+  it("offers PayNow only with sandbox availability and an eligible quote", () => {
+    const selection = {
+      gateway: "stripe",
+      channel: null,
+      group: null,
+    } as const;
+    expect(picker(selection, 50)).not.toContain('value="paynow"');
+    expect(picker(selection, 49, true)).toMatch(
+      /disabled=""[^>]*value="paynow"/,
+    );
+    expect(picker(selection, 50, true)).toContain('value="paynow"');
+    expect(picker(selection, 20_000_001, true)).toMatch(
+      /disabled=""[^>]*value="paynow"/,
+    );
   });
   it("redirects only to the site, Stripe or Xendit checkout", () => {
     const origin = "https://riway.example.invalid";

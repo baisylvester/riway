@@ -187,7 +187,7 @@ Publish `XENDIT_SECRET_KEY` and `XENDIT_WEBHOOK_TOKEN` as encrypted Worker secre
 - **Credentials and dashboard.** Xendit test and live keys, the webhook token, xenPlatform activation, sub-account creation and channel activation all need RIWAY's Xendit dashboard access. None of it has been done.
 - **Decided 23 November 2026: one sub-account per market for live payments.** Enforced by a database constraint, the admin action and the admin form.
 - **Still open: OWNED or MANAGED sub-accounts.** OWNED sub-accounts are run by the RIWAY platform and cannot hold their own API keys. MANAGED ones typically belong to an entity that goes through its own Xendit verification. Both are supported; RIWAY should choose per country entity with Xendit. Each sub-account's payout bank account is set in Xendit only.
-- **Singapore.** Xendit's channel documentation has no Singapore section. SG stays without Xendit channels until Xendit confirms availability for RIWAY.
+- **Singapore.** Xendit's channel documentation has no Singapore section. SG stays without Xendit channels until Xendit confirms availability for RIWAY. See [Stripe PayNow test checkout](STRIPE.md#singapore-paynow-test-checkout) for the separate test integration.
 - **Assumptions to verify in the sandbox:**
   - the `xnd_development_`/`xnd_production_` key prefixes;
   - the `dev.xen.to`/`xen.to` link hosts;

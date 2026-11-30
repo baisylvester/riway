@@ -8,7 +8,7 @@ import {
 } from "@clerk/nextjs";
 import { useRouter } from "next/navigation";
 import { verifyStaffIdentity } from "@/app/verify-identity";
-import { useLocale } from "./locale-provider";
+import { useLocale, useUi } from "./locale-provider";
 import { localizedHref } from "@/lib/locales";
 
 export function ClerkLogin({
@@ -36,13 +36,14 @@ export function ClerkLogin({
 
 export function ClerkSignOut() {
   const { locale } = useLocale();
+  const t = useUi();
   const clerk = useClerk();
   return (
     <button
       className="button button-outline"
       onClick={() => clerk.signOut({ redirectUrl: localizedHref("/", locale) })}
     >
-      Sign out
+      {t("authSignOut")}
     </button>
   );
 }

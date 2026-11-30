@@ -28,6 +28,7 @@ export const compensationSyncSchema = z.object({
             "payment_under_review",
             "membership_unconfirmed",
             "membership_snapshot_mismatch",
+            "prior_refund_adjustment",
           ])
           .nullable()
           .optional(),
@@ -52,4 +53,6 @@ export const compensationHoldLabels = {
   membership_unconfirmed: "Membership requires RIWAY confirmation",
   membership_snapshot_mismatch:
     "Verified membership differs from the queued snapshot",
+  prior_refund_adjustment:
+    "An earlier refund adjustment was verified in RIWAY. Record final reconciliation.",
 } as const;

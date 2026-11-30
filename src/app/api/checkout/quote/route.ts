@@ -53,6 +53,7 @@ export async function POST(request: Request) {
     return failure(
       "Order review is unavailable. Check market approval, current prices, stock and voucher eligibility.",
       409,
+      "quote_unavailable",
     );
   }
   const quote = commerceQuoteSchema.safeParse(data);

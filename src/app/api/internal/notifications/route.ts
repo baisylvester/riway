@@ -10,6 +10,7 @@ import {
 } from "@/services/resend-email";
 import { failure } from "@/lib/http";
 import { notificationConfiguration } from "@/lib/notification-config";
+import { observationScope } from "../../../../../deployment/worker-observation";
 export async function POST(request: Request) {
   const secret = process.env.NOTIFICATION_WORKER_SECRET;
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -94,6 +95,20 @@ export async function POST(request: Request) {
     !["PGRST202", "42883"].includes(String(consultations.error.code ?? ""))
   )
     return failure("Consultation reminders are unavailable.", 503);
+  const alertScope =
+    process.env.OPERATIONS_INCIDENT_EMAIL === "true"
+      ? observationScope()
+      : null;
+  if (alertScope) {
+    try {
+      const alerts = await client.rpc("queue_worker_alerts", {
+        p_deployment: alertScope,
+      });
+      if (alerts.error) throw Error("Worker alert queue unavailable.");
+    } catch {
+      console.warn(JSON.stringify({ event: "worker_alert_queue_unavailable" }));
+    }
+  }
   const { data: jobs, error } = await client.rpc("claim_notifications");
   if (error || !Array.isArray(jobs))
     return failure("Notification queue is unavailable.", 503);
@@ -109,7 +124,16 @@ export async function POST(request: Request) {
       });
       if (authorized.error)
         throw new Error("Notification authorization unavailable");
-      if (authorized.data !== true) {
+      const noticeEnabled =
+        job.kind === "test_renewal_payment_failed"
+          ? process.env.REPLENISHMENT_STRIPE_TEST_FAILURE_NOTICES === "true"
+          : job.kind === "test_event_ticket_paid" ||
+              job.kind === "test_event_ticket_refunded"
+            ? process.env.EVENT_TICKETS_STRIPE_TEST_NOTICES === "true"
+            : job.kind === "worker_incident_alert"
+              ? !!alertScope && job.context?.deployment === alertScope
+              : true;
+      if (authorized.data !== true || !noticeEnabled) {
         const result = await client.rpc("finish_notification", {
           job: job.id,
           token: job.lease,
@@ -160,6 +184,31 @@ export async function POST(request: Request) {
           tenantId: job.tenant_id,
           context: job.context,
         } as Notification);
+        if (
+          job.kind === "reorder_reminder" ||
+          job.kind === "replenishment_reminder" ||
+          job.kind === "test_renewal_payment_failed" ||
+          job.kind === "test_event_ticket_paid" ||
+          job.kind === "test_event_ticket_refunded" ||
+          job.kind === "worker_incident_alert"
+        ) {
+          const stillAuthorized = await client.rpc("notification_authorized", {
+            job: job.id,
+            token: job.lease,
+          });
+          if (stillAuthorized.error)
+            throw new Error("Notification authorization unavailable");
+          if (stillAuthorized.data !== true) {
+            const result = await client.rpc("finish_notification", {
+              job: job.id,
+              token: job.lease,
+              result: "suppressed",
+              reference: null,
+            });
+            if (result.error || result.data !== true) failed++;
+            continue;
+          }
+        }
         const result = await provider.send({
           to: [to],
           idempotencyKey: `notification/${job.id}`,

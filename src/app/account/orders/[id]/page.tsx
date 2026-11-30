@@ -13,20 +13,24 @@ import { catalogueChannel, eligibleChannels } from "@/lib/xendit-channels";
 import { asMarket } from "@/lib/domain";
 import { orderFulfilmentSchema, orderStatusLabels } from "@/lib/fulfilment";
 import { FulfilmentTimeline } from "@/components/fulfilment-timeline";
+import { CourierTestShipment } from "@/components/courier-test-shipment";
 import { orderCancellationSchema } from "@/lib/cancellation";
 import { CancelOrderForm } from "@/components/cancel-order-form";
 import { TrackPurchase } from "@/components/commerce-tracking";
 import { fulfilmentSnapshotSchema } from "@/lib/checkout-fulfilment";
+import { billingDocumentList, billingPageIndex } from "@/lib/billing-documents";
+import { BillingDocuments } from "@/components/billing-documents";
 export const metadata = { title: "Order details" };
 export default async function Order({
   params,
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams?: Promise<{ payment?: string }>;
+  searchParams?: Promise<{ payment?: string; documents?: string }>;
 }) {
   const { id } = await params;
-  const returned = (await searchParams)?.payment === "return";
+  const query = await searchParams;
+  const returned = query?.payment === "return";
   if (!z.uuid().safeParse(id).success) notFound();
   const { client, user } = await requireSession();
   const { data: o } = await client
@@ -36,6 +40,15 @@ export default async function Order({
     .eq("user_id", user.id)
     .maybeSingle();
   if (!o) notFound();
+  const paidOrRefunded = ["paid", "refunded"].includes(o.payment_status);
+  const documents = paidOrRefunded
+    ? await client.rpc("order_billing_documents", {
+        p_order: id,
+        p_staff: false,
+        p_page: billingPageIndex(query?.documents),
+      })
+    : null;
+  const billing = billingDocumentList.safeParse(documents?.data);
   const schedule =
     o.payment_status === "paid"
       ? await client.rpc("replenishment_options", { p_order: id })
@@ -44,6 +57,8 @@ export default async function Order({
   const xendit = await client.rpc("xendit_payment_status", { p_order: id });
   const gateway = !xendit.error && xendit.data ? "xendit" : "stripe";
   const payment = gateway === "xendit" ? xendit : stripe;
+  const sandboxRenewal =
+    gateway === "stripe" && stripe.data?.testRenewal === true;
   const unpaid =
     o.status === "awaiting_payment" && o.payment_status === "pending";
   const market = asMarket(o.market);
@@ -85,9 +100,7 @@ export default async function Order({
     <div className="panel">
       <h2>Order {id.slice(0, 8).toUpperCase()}</h2>
       <BonusItems items={o.bonus_items} />
-      {["paid", "refunded"].includes(o.payment_status) && (
-        <OrderReturns orderId={id} />
-      )}
+      {paidOrRefunded && <OrderReturns orderId={id} />}
       {selectedFulfilment.success &&
         selectedFulfilment.data.method === "collection" && (
           <aside className="notice">
@@ -115,6 +128,7 @@ export default async function Order({
       {fulfilment?.success && fulfilment.data.orderId === id && (
         <FulfilmentTimeline fulfilment={fulfilment.data} />
       )}
+      <CourierTestShipment order={id} market={asMarket(o.market)} />
       {o.order_items.map(
         (i: {
           id: string;
@@ -144,6 +158,9 @@ export default async function Order({
         </p>
       )}
       <p className="price">Total {money(o.total_minor, o.currency)}</p>
+      {billing.success && (
+        <BillingDocuments list={billing.data} href={`/account/orders/${id}`} />
+      )}
       {/* Conversion is reported only from the server-verified paid state. */}
       {o.payment_status === "paid" && (
         <TrackPurchase
@@ -173,16 +190,24 @@ export default async function Order({
           does not confirm payment.
         </p>
       )}
+      {sandboxRenewal && unpaid && (
+        <p className="notice">
+          Stripe sandbox renewal payment is being reconciled. Check this order’s
+          status before trying again.
+        </p>
+      )}
       <OrderPayment
         orderId={id}
         gateway={gateway}
         phase={payment.data?.phase}
         mode={payment.data?.livemode}
         channel={
-          gateway === "xendit" && payment.data?.channel
-            ? (catalogueChannel(market, payment.data.channel)?.label ??
-              payment.data.channel)
-            : undefined
+          gateway === "xendit"
+            ? (catalogueChannel(market, payment.data?.channel)?.label ??
+              payment.data?.channel)
+            : stripe.data?.payNow === true
+              ? "PayNow"
+              : undefined
         }
         expiresAt={gateway === "xendit" ? payment.data?.expiresAt : undefined}
         returned={returned}
@@ -191,7 +216,9 @@ export default async function Order({
         enabled={
           (gateway === "xendit"
             ? xenditConfig.enabled
-            : stripeReadiness().enabled) && unpaid
+            : stripeReadiness().enabled) &&
+          unpaid &&
+          !sandboxRenewal
         }
       />
       {cancellation?.success && cancellation.data.orderId === id && (

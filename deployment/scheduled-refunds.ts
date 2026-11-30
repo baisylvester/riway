@@ -26,4 +26,5 @@ export async function runRefundSchedule(env: RefundEnvironment) {
   if (!response.ok)
     throw new Error(`Refund reconciliation returned HTTP ${response.status}.`);
   await response.body?.cancel();
+  return true as const;
 }

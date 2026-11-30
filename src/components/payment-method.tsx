@@ -6,8 +6,25 @@ import {
   type XenditChannel,
 } from "@/lib/xendit-channels";
 import type { PaymentSelection } from "@/lib/domain";
+import type { UiKey } from "@/lib/ui-dictionaries";
+import { payNowAmountEligible } from "@/lib/paynow";
+import { useUi } from "./locale-provider";
 
 export type Gateway = "stripe" | "xendit";
+
+const paymentCopy = {
+  CARDS: { label: "paymentCard", instructions: "paymentCardInstructions" },
+  EWALLET: {
+    label: "paymentWallet",
+    instructions: "paymentWalletInstructions",
+  },
+  QR: { label: "paymentQr", instructions: "paymentQrInstructions" },
+  ONLINE_BANKING: {
+    label: "paymentOnlineBanking",
+    instructions: "paymentBankInstructions",
+  },
+  FPX: { label: "paymentFpx", instructions: "paymentFpxInstructions" },
+} satisfies Record<ChannelGroup, { label: UiKey; instructions: UiKey }>;
 
 /** Gateway → method → bank selection. Amount filtering here is display only;
  * the server re-checks channel, amount and routing before any payment. */
@@ -18,6 +35,7 @@ export function PaymentMethodPicker({
   value,
   onChange,
   disabled,
+  payNow = false,
 }: {
   gateways: Gateway[];
   channels: XenditChannel[];
@@ -33,16 +51,23 @@ export function PaymentMethodPicker({
     channel: string | null;
   }) => void;
   disabled?: boolean;
+  payNow?: boolean;
 }) {
+  const t = useUi();
   const usable = channels.filter((c) => amountEligible(c, totalMinor));
   const groups = [...new Set(usable.map((c) => c.group))];
   const inGroup = usable.filter((c) => c.group === value.group);
   const group = value.group ? channelGroups[value.group] : null;
+  const copy = value.group ? paymentCopy[value.group] : null;
   return (
     <fieldset className="stack payment-choice" disabled={disabled}>
-      <legend>Payment</legend>
+      <legend>{t("paymentLegend")}</legend>
       {gateways.length > 1 && (
-        <div role="radiogroup" aria-label="Payment gateway" className="stack">
+        <div
+          role="radiogroup"
+          aria-label={t("paymentGateway")}
+          className="stack"
+        >
           {gateways.map((g) => (
             <label key={g} className="checkbox">
               <input
@@ -55,12 +80,48 @@ export function PaymentMethodPicker({
                 }
               />
               <span>
-                {g === "stripe"
-                  ? "Card via Stripe"
-                  : "Xendit: e-wallet, QR, online banking or card"}
+                {g === "stripe" && payNow
+                  ? "Stripe"
+                  : t(g === "stripe" ? "paymentStripe" : "paymentXendit")}
               </span>
             </label>
           ))}
+        </div>
+      )}
+      {value.gateway === "stripe" && payNow && (
+        <div
+          role="radiogroup"
+          aria-label={t("paymentMethod")}
+          className="stack"
+        >
+          <label className="checkbox">
+            <input
+              type="radio"
+              name="stripeMethod"
+              value="standard"
+              checked={value.channel !== "paynow"}
+              onChange={() =>
+                onChange({ gateway: "stripe", group: null, channel: null })
+              }
+            />
+            <span>{t("paymentStripe")}</span>
+          </label>
+          <label className="checkbox">
+            <input
+              type="radio"
+              name="stripeMethod"
+              value="paynow"
+              disabled={!payNowAmountEligible(totalMinor)}
+              checked={value.channel === "paynow"}
+              onChange={() =>
+                onChange({ gateway: "stripe", group: null, channel: "paynow" })
+              }
+            />
+            <span>PayNow</span>
+          </label>
+          {value.channel === "paynow" && (
+            <p className="small muted">{t("paymentQrInstructions")}</p>
+          )}
         </div>
       )}
       {value.gateway === "xendit" &&
@@ -68,7 +129,7 @@ export function PaymentMethodPicker({
           <>
             <div
               role="radiogroup"
-              aria-label="Payment method"
+              aria-label={t("paymentMethod")}
               className="stack"
             >
               {groups.map((g) => (
@@ -92,14 +153,15 @@ export function PaymentMethodPicker({
                       });
                     }}
                   />
-                  <span>{channelGroups[g].label}</span>
+                  <span>{t(paymentCopy[g].label)}</span>
                 </label>
               ))}
             </div>
             {group &&
+              copy &&
               (group.bankSelection ? (
                 <label>
-                  Bank
+                  {t("paymentBank")}
                   <select
                     name="paymentChannel"
                     required
@@ -108,7 +170,7 @@ export function PaymentMethodPicker({
                       onChange({ ...value, channel: e.target.value || null })
                     }
                   >
-                    <option value="">Choose your bank</option>
+                    <option value="">{t("paymentChooseBank")}</option>
                     {inGroup.map((c) => (
                       <option key={c.code} value={c.code}>
                         {c.label}
@@ -119,7 +181,7 @@ export function PaymentMethodPicker({
               ) : (
                 inGroup.length > 1 && (
                   <label>
-                    {group.label}
+                    {t(copy.label)}
                     <select
                       name="paymentChannel"
                       required
@@ -128,7 +190,7 @@ export function PaymentMethodPicker({
                         onChange({ ...value, channel: e.target.value || null })
                       }
                     >
-                      <option value="">Choose</option>
+                      <option value="">{t("paymentChoose")}</option>
                       {inGroup.map((c) => (
                         <option key={c.code} value={c.code}>
                           {c.label}
@@ -138,12 +200,10 @@ export function PaymentMethodPicker({
                   </label>
                 )
               ))}
-            {group && <p className="small muted">{group.instructions}</p>}
+            {copy && <p className="small muted">{t(copy.instructions)}</p>}
           </>
         ) : (
-          <p className="small muted">
-            No Xendit payment method is available for this order total.
-          </p>
+          <p className="small muted">{t("paymentNoMethod")}</p>
         ))}
     </fieldset>
   );
@@ -153,7 +213,10 @@ export function selectionPayload(value: {
   gateway: Gateway;
   channel: string | null;
 }): PaymentSelection | null {
-  if (value.gateway === "stripe") return { gateway: "stripe" };
+  if (value.gateway === "stripe")
+    return value.channel === "paynow"
+      ? { gateway: "stripe", method: "paynow" }
+      : { gateway: "stripe" };
   return value.channel ? { gateway: "xendit", channel: value.channel } : null;
 }
 

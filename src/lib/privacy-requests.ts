@@ -84,6 +84,14 @@ export const privacyUpdateSchema = z
         path: ["reference"],
       });
   });
+export const privacyReminderUpdateSchema = z.object({
+  id: z.uuid(),
+  revision: z.coerce.number().int().nonnegative(),
+  operation: z.enum(["apply", "release"]),
+  approval: reference.refine(Boolean),
+  message: body(10),
+  confirmed: z.literal("on"),
+});
 const summary = z.object({
   id: z.uuid(),
   market: marketSchema,
@@ -101,6 +109,9 @@ export const privacyListSchema = z.object({
 export const privacyDetailSchema = summary.extend({
   details: z.string().max(2000),
   identityVerified: z.boolean(),
+  reminderRestriction: z
+    .object({ active: z.boolean(), appliedByThisCase: z.boolean() })
+    .optional(),
   totalEvents: z.number().int().nonnegative(),
   page: z.number().int().nonnegative(),
   events: z

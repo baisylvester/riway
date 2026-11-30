@@ -3,11 +3,19 @@ import { z } from "zod";
 import { session, currentMarket } from "@/lib/data";
 import { eventAttendanceSchema } from "@/lib/event-attendance";
 import { EventAttendees } from "@/components/event-attendance";
+import { StaffTestTickets } from "@/components/test-event-tickets";
+import { testTicketView } from "@/lib/test-event-tickets";
+import { stripeTestEventTicketCheckoutEnabled } from "@/services/stripe-test-event-tickets";
 export const metadata = { title: "Event attendance" };
 export default async function EventAdmin({
   searchParams,
 }: {
-  searchParams: Promise<{ event?: string; page?: string; eventsPage?: string }>;
+  searchParams: Promise<{
+    event?: string;
+    page?: string;
+    eventsPage?: string;
+    ticketsPage?: string;
+  }>;
 }) {
   const { client } = await session();
   const market = await currentMarket();
@@ -18,6 +26,10 @@ export default async function EventAdmin({
   };
   const eventPage = page(q.eventsPage),
     attendeePage = page(q.page);
+  const ticketPage = page(q.ticketsPage);
+  const canApproveTickets =
+    stripeTestEventTicketCheckoutEnabled() ||
+    process.env.RIWAY_MANUAL_SANDBOX === "1";
   const selected = z.uuid().safeParse(q.event);
   let query = client
     .from("content_entries")
@@ -45,17 +57,37 @@ export default async function EventAdmin({
       ) : (
         await Promise.all(
           (data ?? []).map(async (e) => {
-            const r = await client.rpc("event_attendance", {
-              p_event: e.id,
-              p_staff: true,
-              p_page: selected.success ? attendeePage : 0,
-            });
+            const [r, ticketResult] = await Promise.all([
+              client.rpc("event_attendance", {
+                p_event: e.id,
+                p_staff: true,
+                p_page: selected.success ? attendeePage : 0,
+              }),
+              client.rpc("test_event_ticket_view", {
+                p_event: e.id,
+                p_staff: true,
+                p_page: selected.success ? ticketPage : 0,
+              }),
+            ]);
             const p = eventAttendanceSchema.safeParse(r.data);
+            const tickets = testTicketView.safeParse(ticketResult.data);
             return (
               <details key={e.id} className="panel" open={selected.success}>
                 <summary>{e.title}</summary>
                 {!r.error && p.success ? (
-                  <EventAttendees data={p.data} staff />
+                  <>
+                    <EventAttendees
+                      data={p.data}
+                      staff
+                      paid={tickets.success}
+                    />
+                    <StaffTestTickets
+                      event={e.id}
+                      data={tickets.success ? tickets.data : null}
+                      canApprove={canApproveTickets && p.data.capacity !== null}
+                      page={selected.success ? ticketPage : 0}
+                    />
+                  </>
                 ) : (
                   <p>Attendance unavailable for your role.</p>
                 )}

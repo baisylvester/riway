@@ -2,9 +2,15 @@
 
 ## RIWAY membership and volume reconciliation
 
+The website can now review an existing member ID separately from a qualifying purchase. A customer in an enabled market requests verification at `/account/membership/verify` and receives a short-lived code. A market administrator or compliance reviewer records the code through the approved RIWAY identity process in `/admin/memberships/verify`. The database checks identity collisions and any existing website introduction against the confirmed RIWAY sponsor. The resulting identity evidence carries no member price or role entitlement.
+
+The market approver records the approved process in `private.riway_member_review_markets` on the authorized target. The disposable sandbox enables PH with synthetic data. RIWAY's public member portal does not supply the private lookup, placement or enrolment contract. [RIWAY member portal](https://portal.riway.com/member/login.jsp?locale=zh_TW)
+
 In Membership administration, a market administrator or compliance reviewer with verified MFA enters the member ID, sponsor member ID, market, tier code and reference observed in RIWAY. The database matches the sponsor, market and tier to the qualifying order, checks that the order remains paid, and records the evidence in the same transaction as activation. The same evidence can be replayed. Conflicting evidence and refunded qualifying orders require RIWAY review.
 
 In RIWAY volume sync, an enrolment's order volume stays on hold until the verified member ID matches the queued facts. A never-attempted event can receive the confirmed member ID once. The reversal retains the original paid facts and waits for acknowledgement of that event. Historical mismatches stay visible on hold. Reconciliation can restore a missing reversal from a retained paid event, but it cannot reconstruct the paid side of an already refunded order.
+
+`/admin/compensation/acknowledgements` lets market administrators and compliance staff reconcile confirmed RIWAY acceptance after an ambiguous delivery. The event must have a prior attempt and no active worker lease or hold. The external reference, currency and aggregate minor-unit total must match the frozen event. Exact repeats are safe and conflicting evidence is refused.
 
 For the provider phase, obtain the versioned RIWAY sandbox contracts for identity lookup, sponsor and placement, membership submission and status, and compensation submission, acknowledgement, reconciliation, reversal and partial adjustment. Confirm request idempotency, safe retry rules, authentication and the test identities with the RIWAY integration owner. The staff verification form and hold reasons are application interfaces. Compensation dispatch remains disabled until the RIWAY adapter is implemented and verified against its sandbox.
 

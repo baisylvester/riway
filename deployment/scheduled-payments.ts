@@ -36,4 +36,5 @@ export async function runPaymentSchedule(env: PaymentEnvironment) {
   if (!response.ok)
     throw new Error(`Payment reconciliation returned HTTP ${response.status}.`);
   await response.body?.cancel();
+  return true as const;
 }

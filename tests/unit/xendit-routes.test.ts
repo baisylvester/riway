@@ -129,6 +129,7 @@ describe("checkout gateway selection", () => {
       orderId,
       userId,
       expect.anything(),
+      "standard",
     );
     expect(f.xenditStart).not.toHaveBeenCalled();
   });

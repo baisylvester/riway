@@ -68,7 +68,8 @@ export function OrderPayment({
     <div className="stack">
       {phase && gateway === "stripe" && (
         <p>
-          {mode === false ? "Test payment · " : ""}Stripe: {phase}
+          {mode === false ? "Test payment · " : ""}Stripe
+          {channel ? ` · ${channel}` : ""}: {phase}
         </p>
       )}
       {phase && gateway === "xendit" && (

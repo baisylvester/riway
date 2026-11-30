@@ -85,7 +85,12 @@ describe("membership checkout boundary", () => {
         quote_hash: input.quoteHash,
       }),
     );
-    expect(f.start).toHaveBeenCalledWith(orderId, userId, expect.any(Object));
+    expect(f.start).toHaveBeenCalledWith(
+      orderId,
+      userId,
+      expect.any(Object),
+      "standard",
+    );
   });
   it.each([
     { ...consent, accepted: false },

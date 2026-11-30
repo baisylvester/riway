@@ -3,6 +3,7 @@ import Stripe from "stripe";
 import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { stripeConfiguration } from "@/lib/stripe-config";
+import { payNowAmountEligible, StripeMethodError } from "@/lib/paynow";
 
 export const stripeAttemptSchema = z.object({
   id: z.uuid(),
@@ -27,6 +28,11 @@ export const stripeAttemptSchema = z.object({
   expiresAt: z.number().int(),
   sessionId: z.string().nullable(),
   url: z.string().nullable(),
+  payNowConfiguration: z
+    .string()
+    .regex(/^pmc_[A-Za-z0-9]+$/)
+    .nullish(),
+  excludePayNow: z.boolean().optional(),
   phase: z.enum([
     "preparing",
     "open",
@@ -66,17 +72,41 @@ export function checkoutParameters(
     attempt.amount
   )
     throw new Error("Payment total does not match order.");
+  if (
+    attempt.payNowConfiguration &&
+    (attempt.livemode ||
+      attempt.currency !== "sgd" ||
+      !payNowAmountEligible(attempt.amount))
+  )
+    throw new Error("PayNow is unavailable for this test order.");
+  const metadata = {
+    order_id: attempt.orderId,
+    checkout_id: attempt.id,
+    ...(attempt.payNowConfiguration ? { riway_method: "paynow" } : {}),
+  };
   return {
     mode: "payment",
-    integration_identifier: "riway_checkout_ldqpnmxv",
+    integration_identifier: attempt.payNowConfiguration
+      ? "riway_paynow_72sw3pbg"
+      : "riway_checkout_ldqpnmxv",
     automatic_tax: { enabled: false },
     adaptive_pricing: { enabled: false },
-    payment_method_options: { card: { request_three_d_secure: "automatic" } },
+    ...(attempt.payNowConfiguration
+      ? {
+          allowed_payment_method_types: ["paynow"],
+          payment_method_configuration: attempt.payNowConfiguration,
+        }
+      : {
+          payment_method_options: {
+            card: { request_three_d_secure: "automatic" },
+          },
+          ...(attempt.excludePayNow
+            ? { excluded_payment_method_types: ["paynow"] }
+            : {}),
+        }),
     client_reference_id: attempt.orderId,
-    metadata: { order_id: attempt.orderId, checkout_id: attempt.id },
-    payment_intent_data: {
-      metadata: { order_id: attempt.orderId, checkout_id: attempt.id },
-    },
+    metadata,
+    payment_intent_data: { metadata },
     line_items: attempt.items.map((i) => ({
       quantity: i.quantity,
       price_data: {
@@ -105,18 +135,41 @@ export function checkedCheckoutUrl(value: string | null) {
   return url.href;
 }
 
+function payNowSessionConfiguration(session: Stripe.Checkout.Session) {
+  if (
+    session.metadata?.riway_method !== "paynow" ||
+    session.livemode ||
+    session.currency !== "sgd" ||
+    session.payment_method_types.length !== 1 ||
+    session.payment_method_types[0] !== "paynow"
+  )
+    throw new Error("Stripe session does not match the PayNow test method.");
+  return z
+    .string()
+    .regex(/^pmc_[A-Za-z0-9]+$/)
+    .parse(session.payment_method_configuration_details?.id);
+}
+
 export async function startStripeCheckout(
   orderId: string,
   userId: string,
   clients = paymentClients(),
+  method: "standard" | "paynow" | null = null,
 ) {
   const { config, database, stripe } = clients;
-  const prepared = await database.rpc("prepare_stripe_checkout", {
+  const prepared = await database.rpc("prepare_hosted_stripe_checkout", {
     p_order: orderId,
     p_user: userId,
     p_live: config.livemode,
     p_origin: config.site,
+    p_method: method,
+    p_paynow_configuration:
+      method === "paynow" && config.checkoutAllowed
+        ? config.payNowConfiguration
+        : null,
   });
+  if (prepared.error?.code === "PWN01")
+    throw new StripeMethodError(prepared.error.message);
   if (prepared.error) throw new Error("Order cannot be prepared for payment.");
   const attempt = stripeAttemptSchema.parse(prepared.data);
   if (attempt.livemode !== config.livemode)
@@ -137,7 +190,10 @@ export async function startStripeCheckout(
       url: checkedCheckoutUrl(attempt.url),
       state: attempt.phase,
     };
-  if (!config.checkoutAllowed)
+  if (
+    !config.checkoutAllowed ||
+    (attempt.payNowConfiguration && !config.payNowConfiguration)
+  )
     throw new Error("New payment sessions are disabled.");
   // Fixed snapshot, expiry and idempotency key are reused after ambiguous network
   // failures. Never release inventory merely because a network call timed out.
@@ -153,6 +209,11 @@ export async function startStripeCheckout(
     session.metadata?.checkout_id !== attempt.id
   )
     throw new Error("Stripe session does not match order.");
+  if (
+    attempt.payNowConfiguration &&
+    payNowSessionConfiguration(session) !== attempt.payNowConfiguration
+  )
+    throw new Error("Stripe session does not match the PayNow configuration.");
   const url = checkedCheckoutUrl(session.url);
   const bound = await database.rpc("bind_stripe_checkout", {
     p_attempt: attempt.id,
@@ -186,7 +247,7 @@ export async function reconcileStripeSession(
     typeof s.payment_intent === "string"
       ? s.payment_intent
       : (s.payment_intent?.id ?? null);
-  const result = await database.rpc("apply_stripe_checkout_event", {
+  const evidence = {
     p_event: eventId,
     p_attempt: attempt,
     p_order: order,
@@ -198,7 +259,43 @@ export async function reconcileStripeSession(
     p_payment: s.payment_status,
     p_intent: intent,
     p_failed: failed,
-  });
+  };
+  const payNow = s.metadata?.riway_method === "paynow";
+  let details:
+    { p_configuration: string; p_verified_method: "paynow" | null } | undefined;
+  if (payNow) {
+    const p_configuration = payNowSessionConfiguration(s);
+    let p_verified_method: "paynow" | null = null;
+    if (s.payment_status === "paid") {
+      if (!intent) throw new Error("PayNow payment intent is missing.");
+      const payment = await stripe.paymentIntents.retrieve(intent, {
+        expand: ["payment_method"],
+      });
+      if (
+        payment.id !== intent ||
+        payment.livemode ||
+        payment.status !== "succeeded" ||
+        payment.currency !== s.currency ||
+        payment.amount_received !== s.amount_total ||
+        payment.metadata.order_id !== order ||
+        payment.metadata.checkout_id !== attempt ||
+        payment.metadata.riway_method !== "paynow" ||
+        typeof payment.payment_method !== "object" ||
+        payment.payment_method?.type !== "paynow"
+      )
+        throw new Error(
+          "Confirmed PayNow payment method could not be verified.",
+        );
+      p_verified_method = "paynow";
+    }
+    details = { p_configuration, p_verified_method };
+  }
+  const result = await database.rpc(
+    payNow
+      ? "apply_stripe_paynow_checkout_event"
+      : "apply_stripe_checkout_event",
+    { ...evidence, ...details },
+  );
   if (result.error) throw new Error("Payment reconciliation required.");
   return result.data as string;
 }

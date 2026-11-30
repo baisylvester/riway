@@ -18,11 +18,13 @@ export function AdminNav() {
         ["orders", "Orders"],
         ["replenishment", "Replenishment"],
         ["returns", "Returns and refunds"],
+        ["billing", "Billing documents"],
         ["payments", "Payments"],
         ["reports", "Sales reports"],
         ["compensation", "RIWAY volume sync"],
         ["distributors", "Distributor tools"],
         ["library", "Campaign library"],
+        ["magazine", "Magazine links"],
         ["product-content", "Product content"],
         ["content", "Content"],
         ["events", "Event attendance"],
@@ -31,6 +33,7 @@ export function AdminNav() {
         ["privacy", "Privacy requests"],
         ["audit", "Audit trail"],
         ["integrations", "Launch readiness"],
+        ["monitoring", "Integration monitoring"],
       ].map(([s, l]) => (
         <Link
           href={`/admin${s ? "/" + s : ""}`}

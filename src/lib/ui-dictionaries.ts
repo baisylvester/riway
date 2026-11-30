@@ -1,4 +1,5 @@
 import type { Locale } from "./locales";
+import { transactionText, type TransactionKey } from "./transaction-copy";
 export const english = {
   skip: "Skip to content",
   language: "Language",
@@ -84,8 +85,9 @@ export const english = {
   possibilities: "Opening a world of possibilities.",
   hours: "International headquarters",
 } as const;
-export type UiKey = keyof typeof english;
-type Dictionary = Record<UiKey, string>;
+type BaseUiKey = keyof typeof english;
+export type UiKey = BaseUiKey | TransactionKey;
+type Dictionary = Record<BaseUiKey, string>;
 const fil: Dictionary = {
   skip: "Lumaktaw sa nilalaman",
   language: "Wika",
@@ -347,12 +349,18 @@ export const dictionaries: Record<Locale, Dictionary> = {
   ms,
   "zh-CN": zh,
 };
+function isBaseKey(key: UiKey): key is BaseUiKey {
+  return Object.hasOwn(english, key);
+}
 export function ui(
   locale: Locale,
   key: UiKey,
   values: Record<string, string | number> = {},
 ) {
-  return dictionaries[locale][key].replace(/\{([a-z]+)\}/g, (token, name) =>
+  const template = isBaseKey(key)
+    ? dictionaries[locale][key]
+    : transactionText(locale, key);
+  return template.replace(/\{([a-z]+)\}/g, (token, name) =>
     Object.hasOwn(values, name) ? String(values[name]) : token,
   );
 }

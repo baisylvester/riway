@@ -3,10 +3,11 @@ import { useState, useEffect, type FormEvent } from "react";
 import Link from "@/components/localized-link";
 import { browserDb } from "@/lib/supabase/browser";
 import { authErrorMessage } from "@/lib/auth-feedback";
-import { useLocale } from "./locale-provider";
+import { UiLinks, useLocale, useUi } from "./locale-provider";
 import { localizedHref } from "@/lib/locales";
 export function GuestCheckout() {
   const { locale } = useLocale();
+  const t = useUi();
   const [email, setEmail] = useState("");
   const [token, setToken] = useState("");
   const [ready, setReady] = useState(false);
@@ -31,11 +32,9 @@ export function GuestCheckout() {
         },
       });
       if (error) throw error;
-      setMessage(
-        "Check your email for a secure sign-in link or code. Verification is required before an order can be created. Open the link in this browser.",
-      );
+      setMessage(t("guestLinkSent"));
     } catch (error) {
-      setMessage(authErrorMessage(error, "guest"));
+      setMessage(authErrorMessage(error, "guest", locale));
     } finally {
       setBusy(false);
     }
@@ -55,24 +54,17 @@ export function GuestCheckout() {
         throw new Error("Unverified");
       window.location.replace(localizedHref("/checkout", locale));
     } catch {
-      setMessage(
-        "This code could not be verified. Check the email and code, or request a new link. Your bag remains saved.",
-      );
+      setMessage(t("guestCodeError"));
       setBusy(false);
     }
   }
   return (
     <section className="panel stack">
-      <h2>Continue as a guest</h2>
-      <p>
-        Verify your email without choosing a password. A secure order profile is
-        created for that email so only you can access your orders. If you
-        already have an account, verification signs you into the same account.
-        You can choose a password later in Account Security.
-      </p>
+      <h2>{t("guestTitle")}</h2>
+      <p>{t("guestIntro")}</p>
       <form onSubmit={send} className="stack" aria-busy={busy}>
         <label>
-          Email address
+          {t("authEmail")}
           <input
             type="email"
             name="guest-email"
@@ -87,18 +79,27 @@ export function GuestCheckout() {
           />
         </label>
         <label className="check">
-          <input type="checkbox" required />I have read the{" "}
-          <Link href="/legal/privacy">privacy notice</Link>.
+          <input type="checkbox" required />
+          <span>
+            <UiLinks
+              id="guestPrivacy"
+              links={{
+                privacy: (
+                  <Link href="/legal/privacy">{t("authPrivacyLink")}</Link>
+                ),
+              }}
+            />
+          </span>
         </label>
         <button className="button" disabled={!ready || busy}>
-          Send secure sign-in link
+          {t("guestSend")}
         </button>
       </form>
       <details>
-        <summary>Enter an emailed code instead</summary>
+        <summary>{t("guestUseCode")}</summary>
         <form onSubmit={verify} className="stack">
           <label>
-            Email code
+            {t("guestCode")}
             <input
               value={token}
               onChange={(e) => setToken(e.target.value)}
@@ -115,12 +116,12 @@ export function GuestCheckout() {
             className="button button-outline"
             disabled={!ready || busy || !email}
           >
-            Verify and continue checkout
+            {t("guestVerify")}
           </button>
         </form>
       </details>
       <p role="status">{message}</p>
-      <Link href="/auth/login">Sign in with a password</Link>
+      <Link href="/auth/login">{t("guestSignInWithPassword")}</Link>
     </section>
   );
 }

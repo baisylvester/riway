@@ -52,9 +52,14 @@ export default async function ReturnsAdmin({
         Administrators/compliance approve policies and financial amounts;
         administrators/operations record goods received. Approval reserves
         refundable amounts. Dispatch, verified callbacks and polling determine
-        the actual provider result. Credit notes and tax documents require the
-        separate finance-document workflow.
+        the actual provider result. Attach approved documents through Billing
+        documents after finance issues them.
       </p>
+      {order.success && canApprove && (
+        <Link href={`/admin/billing?order=${order.data}`}>
+          Billing documents for this order
+        </Link>
+      )}
       {policy.success && policy.data ? (
         <aside className="panel">
           <h2>Current policy · {policy.data.version}</h2>

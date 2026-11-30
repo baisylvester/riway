@@ -31,4 +31,5 @@ export async function runCompensationSchedule(env: CompensationEnvironment) {
   if (!response.ok)
     throw new Error(`Compensation delivery returned HTTP ${response.status}.`);
   await response.body?.cancel();
+  return true as const;
 }

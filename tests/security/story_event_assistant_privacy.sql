@@ -11,6 +11,10 @@ do $$ declare u uuid; k text; e uuid; begin
  insert into public.content_entries(slug,kind,title,status,market,starts_at,publish_at)values('qa-scheduled-event-'||gen_random_uuid(),'event','QA future publication','published','PH',now()+interval '3 days',now()+interval '1 day')returning id into e;perform set_config('extension.scheduled_event',e::text,true);
  insert into public.content_entries(slug,kind,title,body,status,market,locale,approved_at) values('assistant-qa-'||gen_random_uuid(),'page','QA approved source','QA approved packaging information.','published','PH','en',now());
  insert into public.content_entries(slug,kind,title,body,status,market,locale) values('assistant-draft-'||gen_random_uuid(),'page','QA secret draft','Must never reach assistant.','draft','PH','en'),('assistant-sg-'||gen_random_uuid(),'page','QA Singapore','Must not reach PH assistant.','published','SG','en');
+ insert into public.content_entries(slug,kind,title,body,status,market,locale,approved_at) values
+  ('assistant-fil-'||gen_random_uuid(),'page','QA Filipino source','Synthetic reference.','published','PH','fil',now()),
+  ('assistant-sg-approved-'||gen_random_uuid(),'page','QA Singapore approved','Separate market.','published','SG','en',now()),
+  ('assistant-future-approval-'||gen_random_uuid(),'page','QA future approval','Unavailable before approval.','published','PH','fil',now()+interval '1 day');
  insert into public.profiles(id,full_name,phone)values(current_setting('extension.customer')::uuid,'QA Own Name','000000000'),(current_setting('extension.other')::uuid,'Other private customer','111111111');
 end $$;
 set local role authenticated;
@@ -34,6 +38,10 @@ do $$ declare e uuid:=current_setting('extension.event')::uuid; r uuid; a uuid; 
  if result->>'subjectId'<>current_setting('extension.customer') or result->'profile'->>'full_name'<>'QA Own Name' or result::text like '%Other private customer%' then raise exception 'FAIL: privacy export isolation';end if;
  result:=public.assistant_sources('PH','en');
  if not exists(select 1 from jsonb_array_elements(result) x where x->>'title'='QA approved source') or exists(select 1 from jsonb_array_elements(result) x where x->>'title' in ('QA secret draft','QA Singapore')) then raise exception 'FAIL: approved assistant corpus';end if;
+ result:=public.assistant_sources('PH','fil');
+ if result->0->>'locale' is distinct from 'fil' or result->0->>'title' is distinct from 'QA Filipino source'
+   or jsonb_array_length(result)<>2 then raise exception 'FAIL: approved locale and English fallback boundaries';end if;
+ begin perform public.assistant_sources('PH','fr'); raise exception 'FAIL: unsupported assistant locale';exception when invalid_parameter_value then null;end;
  perform set_config('request.jwt.claims',jsonb_build_object('sub',current_setting('extension.other'),'role','authenticated','aal','aal1')::text,true);
  insert into public.event_registrations(user_id,event_id)values(current_setting('extension.other')::uuid,e)returning id into r;
  perform set_config('request.jwt.claims',jsonb_build_object('sub',current_setting('extension.sgoperator'),'role','authenticated','aal','aal2')::text,true);

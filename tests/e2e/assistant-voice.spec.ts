@@ -11,19 +11,25 @@ type VoiceTest = {
   recorders: number;
   uploads: number;
   aborted: boolean;
+  contentType: string;
   delayMicrophone: boolean;
   releaseMicrophone: () => void;
   releaseResponse: () => void;
 };
-async function setup(page: Page, delayMicrophone = false) {
+async function setup(
+  page: Page,
+  delayMicrophone = false,
+  format?: "audio/mp4" | "unsupported",
+) {
   await page.addInitScript(
-    ({ delayMicrophone }) => {
+    ({ delayMicrophone, format }) => {
       const state = {
         calls: 0,
         stops: 0,
         recorders: 0,
         uploads: 0,
         aborted: false,
+        contentType: "",
         delayMicrophone,
         releaseMicrophone: () => {},
         releaseResponse: () => {},
@@ -44,8 +50,8 @@ async function setup(page: Page, delayMicrophone = false) {
         },
       });
       class Recorder {
-        static isTypeSupported() {
-          return true;
+        static isTypeSupported(type: string) {
+          return !format || format === type;
         }
         state = "inactive";
         ondataavailable?: (e: { data: Blob }) => void;
@@ -73,6 +79,8 @@ async function setup(page: Page, delayMicrophone = false) {
         if (String(input) !== "/api/assistant/voice")
           return originalFetch(input, init);
         state.uploads++;
+        state.contentType =
+          new Headers(init?.headers).get("content-type") ?? "";
         init?.signal?.addEventListener("abort", () => {
           state.aborted = true;
         });
@@ -89,9 +97,11 @@ async function setup(page: Page, delayMicrophone = false) {
         });
       };
     },
-    { delayMicrophone },
+    { delayMicrophone, format },
   );
-  await page.goto("http://127.0.0.1:4682/fixture/assistant-voice");
+  await page.goto(
+    `http://127.0.0.1:${process.env.RIWAY_ASSISTANT_FIXTURE_PORT ?? 4682}/fixture/assistant-voice`,
+  );
   await page.getByLabel(/I agree to use the product assistant/).check();
   await page.getByLabel(/I consent to sending this recording/).check();
 }
@@ -130,6 +140,49 @@ test("withdrawing consent while microphone permission is pending discards the st
   });
 });
 
+test("MP4 transcription stays separate until the visitor accepts the draft", async ({
+  page,
+}) => {
+  await setup(page, false, "audio/mp4");
+  await page.getByRole("button", { name: "Record question" }).click();
+  await page.getByRole("button", { name: "Stop recording" }).click();
+  const state = () =>
+    page.evaluate(
+      () =>
+        (window as unknown as { voiceTest: VoiceTest }).voiceTest.contentType,
+    );
+  await expect.poll(state).toBe("audio/mp4");
+  await page.evaluate(() =>
+    (window as unknown as { voiceTest: VoiceTest }).voiceTest.releaseResponse(),
+  );
+  await expect(
+    page.getByRole("textbox", { name: "Question", exact: true }),
+  ).toHaveValue("");
+  await expect(
+    page.getByText("Late synthetic transcript", { exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Use transcription", exact: true })
+    .click();
+  await expect(
+    page.getByRole("textbox", { name: "Question", exact: true }),
+  ).toHaveValue("Late synthetic transcript");
+});
+
+test("unsupported recording formats leave text entry available", async ({
+  page,
+}) => {
+  await setup(page, false, "unsupported");
+  await page.getByRole("button", { name: "Record question" }).click();
+  await expect(page.getByRole("status")).toHaveText(
+    /Voice recording is unavailable/,
+  );
+  await expect(
+    page.getByRole("textbox", { name: "Question", exact: true }),
+  ).toBeEditable();
+  expect((await metrics(page)).calls).toBe(0);
+});
+
 for (const label of [
   /I agree to use the product assistant/,
   /I consent to sending this recording/,
@@ -165,7 +218,9 @@ test("withdrawing consent aborts transcription and ignores a late response", asy
   await page.evaluate(() =>
     (window as unknown as { voiceTest: VoiceTest }).voiceTest.releaseResponse(),
   );
-  await expect(page.getByLabel("Question", { exact: true })).toHaveValue("");
+  await expect(
+    page.getByRole("textbox", { name: "Question", exact: true }),
+  ).toHaveValue("");
   await expect(page.getByRole("status")).not.toContainText(
     "Review the transcription",
   );

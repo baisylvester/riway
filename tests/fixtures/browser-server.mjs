@@ -19,12 +19,22 @@ const root = resolve(import.meta.dirname, "../..");
 const online = process.argv.includes("--online")
   ? onlineSandboxSettings()
   : null;
-const manual = online || process.argv.includes("--manual");
+const assistantOnly = process.argv.includes("--assistant");
+const manual = online || assistantOnly || process.argv.includes("--manual");
 const appPort =
-  online?.appPort ?? loopbackPort(process.env, "RIWAY_SANDBOX_APP_PORT", 4174);
+  online?.appPort ??
+  loopbackPort(
+    process.env,
+    "RIWAY_SANDBOX_APP_PORT",
+    assistantOnly ? 4474 : 4174,
+  );
 const fixturePort =
   online?.fixturePort ??
-  loopbackPort(process.env, "RIWAY_SANDBOX_FIXTURE_PORT", 4682);
+  loopbackPort(
+    process.env,
+    "RIWAY_SANDBOX_FIXTURE_PORT",
+    assistantOnly ? 4982 : 4682,
+  );
 if (appPort === fixturePort)
   throw new Error("Choose distinct app and fixture ports.");
 const fixtureHost = `127.0.0.1:${fixturePort}`;
@@ -34,9 +44,12 @@ if (!manual && process.env.RIWAY_DISPOSABLE_BROWSER !== "1")
   throw new Error(
     "Set RIWAY_DISPOSABLE_BROWSER=1 to start the isolated fixture.",
   );
-const voiceHarness = await build({
+const assistantHarnesses = await build({
   absWorkingDir: root,
-  entryPoints: [resolve(root, "tests/fixtures/assistant-voice.tsx")],
+  entryPoints: ["assistant-voice", "assistant-checkout"].map((name) =>
+    resolve(root, `tests/fixtures/${name}.tsx`),
+  ),
+  outdir: "assistant-harnesses",
   tsconfig: resolve(root, "tsconfig.json"),
   preserveSymlinks: true,
   bundle: true,
@@ -258,23 +271,31 @@ const server = createServer((req, res) => {
       }
       const url = new URL(req.url, fixtureOrigin);
       if (manualSandbox && (await manualSandbox(req, res, url))) return;
-      if (req.method === "GET" && url.pathname === "/fixture/assistant-voice") {
+      const harness = url.pathname.match(
+        /^\/fixture\/(assistant-voice|assistant-checkout)(\.js)?$/,
+      );
+      if (req.method === "GET" && harness) {
+        if (harness[2]) {
+          const file = assistantHarnesses.outputFiles.find(
+            (entry) =>
+              extname(entry.path) === ".js" &&
+              entry.path.endsWith(`${harness[1]}.js`),
+          );
+          res.setHeader(
+            "content-type",
+            "application/javascript; charset=utf-8",
+          );
+          res.end(file.contents);
+          return;
+        }
         res.setHeader("content-type", "text/html; charset=utf-8");
         res.setHeader(
           "content-security-policy",
           "default-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'",
         );
         res.end(
-          '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Isolated voice consent test</title><div id="root"></div><script src="/fixture/assistant-voice.js" defer></script></html>',
+          `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Isolated assistant test</title><div id="root"></div><script src="/fixture/${harness[1]}.js" defer></script></html>`,
         );
-        return;
-      }
-      if (
-        req.method === "GET" &&
-        url.pathname === "/fixture/assistant-voice.js"
-      ) {
-        res.setHeader("content-type", "application/javascript; charset=utf-8");
-        res.end(voiceHarness.outputFiles[0].contents);
         return;
       }
       let user = null;
@@ -400,6 +421,7 @@ const server = createServer((req, res) => {
                 "title",
                 "excerpt",
                 "body",
+                "locale",
                 "story_asset_id",
                 "status",
                 "market",
@@ -682,7 +704,7 @@ const childOptions = {
     COMPENSATION_PROVIDER: "disabled",
     SUPABASE_SERVICE_ROLE_KEY: "",
     AUTH_PROVIDER: "supabase",
-    AI_ASSISTANT_PROVIDER: "disabled",
+    AI_ASSISTANT_PROVIDER: manual ? "sandbox" : "disabled",
     EMAIL_PROVIDER: "disabled",
     STORAGE_PROVIDER: "supabase",
     INVENTORY_PROVIDER: "disabled",

@@ -1,5 +1,5 @@
 import { requireSession } from "@/lib/data";
-import { ProductAssistant } from "@/components/product-assistant";
+import { ShoppingAssistant } from "@/components/shopping-assistant";
 import { assistantConfiguration } from "@/services/approved-content-assistant";
 export const metadata = { title: "Product assistant" };
 export default async function Assistant() {
@@ -8,14 +8,19 @@ export default async function Assistant() {
   return (
     <div className="stack">
       <h2>Product and order assistant</h2>
-      {!config.enabled && (
+      {config.sandbox && (
         <p className="notice">
-          AI product answers are awaiting provider configuration and approved
-          reference content. Your signed-in order lookup and RIWAY support
-          remain available.
+          Sandbox mode uses synthetic reference content and local search.
         </p>
       )}
-      <ProductAssistant voiceEnabled={config.voice} />
+      {!config.enabled && !config.sandbox && (
+        <p className="notice">
+          AI product answers are awaiting provider configuration and approved
+          reference content. Shopping, signed-in order lookup, and RIWAY support
+          are available.
+        </p>
+      )}
+      <ShoppingAssistant voiceEnabled={config.voice} />
     </div>
   );
 }

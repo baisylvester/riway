@@ -46,6 +46,14 @@ Sign in as **SG sandbox buyer** and return to the console. In **Singapore PayNow
 
 The console uses simulated provider responses. Actual QR payment, signed webhook delivery and refund acceptance require the designated Singapore Stripe test configuration.
 
+## AI assistant
+
+In **Assistant**, ask “Add one Synthetic qualifying goods to my bag” to add a single item and stay in the assistant. Ask “Checkout” to open a current checkout quote for the bag. The command “Add one Synthetic qualifying goods to my bag and take me to checkout” combines both steps. The checkout can fill a saved address from the selected market. The customer reviews the quote and details, accepts the terms, and selects the payment button when a gateway is available. This disposable fixture keeps gateways disabled.
+
+Run `node tests/fixtures/browser-server.mjs --assistant` to start a separate assistant sandbox on ports 4474 and 4982. Open [the assistant sandbox console](http://127.0.0.1:4982/fixture/manual), sign in as **Existing customer**, and use **Assistant**. Ask *Tell me about packaging* and open the synthetic citation. In Filipino, ask *Saan makikita ang etiketa?* and verify the cited Filipino source. Use **Talk to RIWAY support** to see the follow-up form with a blank message. Product search in this fixture uses synthetic content and makes no external calls.
+
+The protected online sandbox also runs synthetic product search. Use **Voice consent component** on the console for the isolated browser harness. The automated tests simulate microphone permission, WebM/MP4 upload, transcript review, unsupported formats and withdrawal. Hosted audio and voice playback require separate acceptance.
+
 ## Manual feature checklist
 
 To test a replenishment schedule, approve a synthetic product and terms at **Staff schedule rules**. Use **Existing customer** to place and pay for a single **Synthetic qualifying goods** delivery order. From its order page start a schedule and review the terms. Try pause, resume and skip. In the console select **Make next renewal due**, open **Your schedules**, review the current quote and delivery address, then create the renewal order. Simulate expiry to exercise recovery, then retry and settle a new order. Verify sponsor continuity and that payment advances the due date. This path requires the buyer to approve and pay for every renewal.

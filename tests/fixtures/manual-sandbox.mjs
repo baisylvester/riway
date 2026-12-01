@@ -191,6 +191,13 @@ export async function createManualSandbox(
     );
   });
   const buyerIds = [users.manualBuyer, users.customer, users.guest];
+  await pg.exec(`
+    insert into public.content_entries(slug,kind,title,body,market,locale,status,approved_at) values
+      ('assistant-synthetic-label-en','page','Synthetic packaging guide','The synthetic packaging guide describes where to find the label on a test carton.','PH','en','published',now()),
+      ('assistant-synthetic-label-fil','page','Gabay sa sintetikong etiketa','Makikita ang etiketa sa labas ng kahong ginagamit para sa pagsubok.','PH','fil','published',now()),
+      ('assistant-synthetic-label-sg','page','Synthetic Singapore packaging guide','Singapore sandbox material for packaging.','SG','en','published',now()),
+      ('assistant-synthetic-draft','page','Private packaging draft','This draft is outside the assistant corpus.','PH','en','draft',null);
+  `);
   const sgSponsor = randomUUID();
   await pg.query(
     "insert into auth.users(id,email) values($1,'synthetic-sg-sponsor@example.invalid')",

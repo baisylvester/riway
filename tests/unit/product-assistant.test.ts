@@ -13,6 +13,7 @@ const sources = [
     text: "Use the approved package label for directions.",
     url: "/support",
     approvedAt: "2026-11-25T00:00:00Z",
+    locale: "en" as const,
   },
 ];
 beforeEach(() => {
@@ -50,7 +51,7 @@ describe("approved-content assistant", () => {
       "My email is private@example.invalid and order ABC123; package labels?",
       sources,
     );
-    expect(c.terms).toEqual(["package", "labels"]);
+    expect(c.terms).toEqual(["labels", "package"]);
     const fetcher = vi.fn().mockResolvedValue(response([c.sources[0].id]));
     const result = await chooseApprovedSources(c.sources, c.terms, fetcher);
     const body = JSON.parse(fetcher.mock.calls[0][1].body);
@@ -58,7 +59,88 @@ describe("approved-content assistant", () => {
     expect(body.text.format.strict).toBe(true);
     expect(JSON.stringify(body)).not.toContain("private@example.invalid");
     expect(JSON.stringify(body)).not.toContain("ABC123");
+    expect(JSON.stringify(body)).not.toContain("approvedAt");
     expect(result[0].text).toBe(sources[0].text);
+  });
+  it("matches whole terms and prefers approved passages in the visitor's language", () => {
+    const chinese = {
+      ...sources[0],
+      id: "source-zh",
+      locale: "zh-CN" as const,
+      title: "包装标签",
+      text: "标签印在纸盒上。",
+    };
+    expect(
+      selectCandidates("标签", [...sources, chinese], "zh-CN").sources,
+    ).toMatchObject([{ locale: "zh-CN" }]);
+    expect(
+      selectCandidates("package labels", [...sources, chinese], "zh-CN")
+        .sources,
+    ).toMatchObject([{ locale: "en" }]);
+    expect(selectCandidates("pack labeler please", sources).sources).toEqual(
+      [],
+    );
+    expect(
+      selectCandidates(
+        "package@example.invalid https://example.invalid/labels",
+        sources,
+      ).terms,
+    ).toEqual([]);
+  });
+  it("allows synthetic search only against the disposable fixture", () => {
+    const fixture = {
+      NODE_ENV: "test" as const,
+      AI_ASSISTANT_PROVIDER: "sandbox",
+      RIWAY_MANUAL_SANDBOX: "1",
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_disposable_fixture",
+      NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:4682",
+    };
+    expect(assistantConfiguration(fixture)).toMatchObject({
+      enabled: false,
+      voice: false,
+      sandbox: true,
+    });
+    expect(
+      assistantConfiguration({
+        ...fixture,
+        NEXT_PUBLIC_SUPABASE_URL: "https://hosted.example.invalid",
+      }).sandbox,
+    ).toBe(false);
+    const online = {
+      ...fixture,
+      RIWAY_SANDBOX_ORIGIN: "https://synthetic.trycloudflare.com",
+      NEXT_PUBLIC_SUPABASE_URL:
+        "https://synthetic.trycloudflare.com/fixture-service",
+      AI_VOICE_ENABLED: "true",
+    };
+    expect(assistantConfiguration(online)).toMatchObject({
+      enabled: false,
+      voice: false,
+      sandbox: true,
+    });
+    expect(
+      assistantConfiguration({ ...online, RIWAY_MANUAL_SANDBOX: "0" }).sandbox,
+    ).toBe(false);
+    expect(
+      assistantConfiguration({
+        ...online,
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "hosted-key",
+      }).sandbox,
+    ).toBe(false);
+    expect(
+      assistantConfiguration({
+        ...online,
+        NEXT_PUBLIC_SUPABASE_URL:
+          "https://other.trycloudflare.com/fixture-service",
+      }).sandbox,
+    ).toBe(false);
+  });
+  it("keeps a source passage intact instead of clipping its qualifications", () => {
+    const text =
+      "Package labels " + "with context ".repeat(150) + " at the end.";
+    expect(
+      selectCandidates("package labels", [{ ...sources[0], text }]).sources,
+    ).toEqual([]);
   });
   it("never returns invented source IDs, incomplete replies or arbitrary generated prose", async () => {
     await expect(

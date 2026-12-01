@@ -5,8 +5,13 @@ import { SupportForm } from "@/components/forms";
 import { cmsSections, pageKeys } from "@/lib/cms-pages";
 import { CmsSections } from "@/components/cms-sections";
 export const metadata = { title: "Support" };
-export default async function Support() {
+export default async function Support({
+  searchParams,
+}: {
+  searchParams?: Promise<{ from?: string }>;
+}) {
   const market = await currentMarket();
+  const fromAssistant = (await searchParams)?.from === "assistant";
   // Approved regional contacts and shipping/returns/refund policies, when published.
   const sections = await cmsSections(
     pageKeys.support,
@@ -56,7 +61,7 @@ export default async function Support() {
               </Link>
             </p>
           </div>
-          <SupportForm market={market} />
+          <SupportForm market={market} fromAssistant={fromAssistant} />
         </div>
       </section>
       <CmsSections sections={sections} />

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { revalidatePath } from "@/lib/revalidation";
 import { session, staffAccess } from "@/lib/data";
 import { eventDateSchema, marketSchema } from "@/lib/domain";
+import { locales } from "@/lib/locales";
 import {
   contentImageSchema,
   contentScheduleSchema,
@@ -110,6 +111,7 @@ export async function saveContent(_: Result, f: FormData): Promise<Result> {
         .regex(/^[a-z0-9-]+$/)
         .max(120),
       kind: z.enum(["page", "story", "event", "article"]),
+      locale: z.enum(locales).optional(),
       title: z.string().trim().min(2).max(160),
       excerpt: z.string().trim().max(1000),
       body: z.string().trim().max(30000),

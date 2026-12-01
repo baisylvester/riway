@@ -2,6 +2,282 @@ import { expect, test } from "@playwright/test";
 
 const consoleUrl = `http://127.0.0.1:${process.env.RIWAY_SANDBOX_FIXTURE_PORT || "4682"}/fixture/manual`;
 
+test("the assistant cites approved localized sources and hands off without copying the conversation", async ({
+  page,
+  context,
+}, testInfo) => {
+  test.skip(
+    process.env.RIWAY_MANUAL_SANDBOX !== "1" ||
+      testInfo.project.name !== "chromium",
+  );
+  const entry = process.env.RIWAY_ASSISTANT_FIXTURE_PORT
+    ? `http://127.0.0.1:${process.env.RIWAY_ASSISTANT_FIXTURE_PORT}/fixture/manual`
+    : consoleUrl;
+  await page.goto(entry);
+  await page
+    .getByRole("button", { name: "PH reviewer with MFA", exact: true })
+    .click();
+  const main = page.getByRole("main");
+  const publishedTitle = "Sintetikong gabay sa balot";
+  await page.goto("/admin/content?edit=new");
+  await main.getByLabel("Title", { exact: true }).fill(publishedTitle);
+  await main
+    .getByLabel("URL slug", { exact: true })
+    .fill("assistant-synthetic-browser-" + Date.now());
+  await main
+    .getByRole("combobox", { name: "Type", exact: true })
+    .selectOption("page");
+  await main
+    .getByRole("combobox", { name: "Market", exact: true })
+    .selectOption("PH");
+  await main
+    .getByRole("combobox", { name: "Content language", exact: true })
+    .selectOption("fil");
+  await main
+    .getByRole("combobox", { name: "Status", exact: true })
+    .selectOption("published");
+  await main
+    .getByLabel("Body (plain text)", { exact: true })
+    .fill("May sintetikong talatakdaan sa loob ng balot.");
+  await main.getByRole("button", { name: "Save content", exact: true }).click();
+  await expect(main.getByRole("status")).toHaveText("Content saved.");
+  await page.goto(entry);
+  await page
+    .getByRole("button", { name: "Existing customer", exact: true })
+    .click();
+  await page.goto("/fil/account");
+  const document = page.waitForResponse(
+    (response) =>
+      response.request().isNavigationRequest() &&
+      new URL(response.url()).pathname === "/fil/account/assistant",
+  );
+  await main
+    .getByRole("link", { name: "Assistant sa produkto", exact: true })
+    .click();
+  expect((await document).headers()["permissions-policy"]).toContain(
+    "microphone=(self)",
+  );
+  await expect(
+    main.getByText(/Sandbox mode uses synthetic reference content/),
+  ).toBeVisible();
+  await main.getByLabel(/I agree to use the product assistant/).check();
+  const ask = main.getByRole("button", {
+    name: "Ask about products",
+    exact: true,
+  });
+  await main
+    .getByRole("textbox", { name: "Question", exact: true })
+    .fill("Saan makikita ang etiketa?");
+  await ask.click();
+  const answer = main.getByRole("region", { name: "Assistant answer" });
+  await expect(
+    answer.getByRole("heading", { name: "Gabay sa sintetikong etiketa" }),
+  ).toBeVisible();
+  const reference = answer.getByRole("link", { name: "Open source" });
+  await expect(reference).toHaveAttribute("href", /^\/fil\/reference\//);
+  await reference.click();
+  await expect(
+    main.getByRole("heading", { name: "Gabay sa sintetikong etiketa" }),
+  ).toBeVisible();
+  await page.goto("/fil/account/assistant");
+  await main.getByLabel(/I agree to use the product assistant/).check();
+  await main
+    .getByRole("textbox", { name: "Question", exact: true })
+    .fill("Saan ang talatakdaan?");
+  await ask.click();
+  await expect(
+    answer.getByRole("heading", { name: publishedTitle, exact: true }),
+  ).toBeVisible();
+  await main
+    .getByRole("textbox", { name: "Question", exact: true })
+    .fill("Tell me about packaging");
+  await ask.click();
+  await expect(
+    answer.getByRole("heading", {
+      name: "Synthetic packaging guide",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    answer.getByRole("heading", { name: /Singapore|draft/ }),
+  ).toHaveCount(0);
+  await main
+    .getByRole("textbox", { name: "Question", exact: true })
+    .fill("Will this cure cancer?");
+  await ask.click();
+  await expect(
+    answer.getByText(/qualified healthcare professional/),
+  ).toBeVisible();
+  await main
+    .getByRole("link", { name: "Talk to RIWAY support", exact: true })
+    .click();
+  await expect(main.getByLabel("Subject")).toHaveValue(
+    "Product assistant follow-up",
+  );
+  await expect(main.getByLabel("Your message")).toHaveValue("");
+  const landing = await context.request.get("/fil/support");
+  expect(landing.headers()["permissions-policy"]).toContain("microphone=()");
+});
+
+test("assistant adds a market product and prepares checkout without initiating payment", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    process.env.RIWAY_MANUAL_SANDBOX !== "1" ||
+      testInfo.project.name !== "chromium",
+  );
+  await page.goto(consoleUrl);
+  await page
+    .getByRole("button", { name: "Existing customer", exact: true })
+    .click();
+  await page.goto("/account/addresses");
+  const main = page.getByRole("main");
+  const address = {
+    "Full name": "Synthetic Assistant Buyer",
+    Phone: "0000000000",
+    "Street address": "1 Synthetic Checkout Street",
+    City: "Manila",
+    "Postal code": "1000",
+  };
+  for (const [field, value] of Object.entries(address))
+    await main.getByRole("textbox", { name: field, exact: true }).fill(value);
+  await main.getByRole("button", { name: "Save address", exact: true }).click();
+  await expect(
+    main.getByRole("heading", { name: address["Full name"], exact: true }),
+  ).toBeVisible();
+
+  await page.goto(consoleUrl);
+  const orders = page.getByRole("table").first().getByRole("row");
+  const before = await orders.count();
+  let paymentRequests = 0;
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/checkout" || path === "/api/payments/resume")
+      paymentRequests++;
+  });
+  await page.goto("/account/assistant");
+  await main
+    .getByRole("checkbox", { name: /I agree to use the product assistant/ })
+    .check();
+  const ask = async (question: string) => {
+    await main
+      .getByRole("textbox", { name: "Question", exact: true })
+      .fill(question);
+    await main
+      .getByRole("button", { name: "Ask about products", exact: true })
+      .click();
+  };
+  const answer = main.getByRole("region", { name: "Assistant answer" });
+  await ask("Checkout");
+  await expect(answer).toContainText("Your bag is empty");
+  await ask("Add one Synthetic qualifying goods to my bag");
+  await expect(answer).toContainText("Added 1 × Synthetic qualifying goods");
+  await expect(
+    page.getByRole("link", { name: "Shopping bag, 1 item" }),
+  ).toBeVisible();
+  await ask(
+    "Add one Synthetic qualifying goods to my bag and take me to checkout.",
+  );
+  await expect(page).toHaveURL(/\/checkout\?from=assistant$/);
+  await expect(
+    main.getByText("Total ₱2.00", { exact: true }).filter({ visible: true }),
+  ).toBeVisible();
+  await expect(
+    main.getByRole("textbox", { name: "Full name", exact: true }),
+  ).toHaveValue(address["Full name"]);
+  await expect(
+    main.getByRole("textbox", { name: "Street address", exact: true }),
+  ).toHaveValue(address["Street address"]);
+  await main
+    .getByRole("textbox", { name: "Full name", exact: true })
+    .press("Enter");
+  await expect(
+    main.getByText(/Sales are closed pending policy/).filter({ visible: true }),
+  ).toBeVisible();
+  await expect(
+    main.getByRole("button", { name: /Continue to Stripe|Continue to Xendit/ }),
+  ).toHaveCount(0);
+  await page.goto(consoleUrl);
+  await expect(orders).toHaveCount(before);
+  expect(paymentRequests).toBe(0);
+});
+
+test("assistant checkout waits for the customer's explicit payment button", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    process.env.RIWAY_MANUAL_SANDBOX !== "1" ||
+      testInfo.project.name !== "chromium",
+  );
+  const productId = "84000000-0000-4000-8000-000000000001";
+  const quoteHash = "a".repeat(64);
+  await page.addInitScript((id) => {
+    localStorage.setItem(
+      "riway-cart",
+      JSON.stringify([{ productId: id, quantity: 1 }]),
+    );
+  }, productId);
+  await page.route("**/api/checkout/quote", (route) =>
+    route.fulfill({
+      json: {
+        market: "PH",
+        currency: "PHP",
+        items: [
+          {
+            productId,
+            name: "Synthetic item",
+            quantity: 1,
+            unitMinor: 100,
+            grossMinor: 100,
+            discountMinor: 0,
+            netMinor: 100,
+            packageOfferId: null,
+          },
+        ],
+        subtotalMinor: 100,
+        discountMinor: 0,
+        totalMinor: 100,
+        promotion: null,
+        quoteHash,
+      },
+    }),
+  );
+  const paymentRequests: unknown[] = [];
+  await page.route("**/api/checkout", (route) => {
+    paymentRequests.push(route.request().postDataJSON());
+    return route.fulfill({
+      status: 503,
+      json: { error: { message: "Synthetic payment request captured." } },
+    });
+  });
+  await page.goto(new URL("/fixture/assistant-checkout", consoleUrl).href);
+  await expect(page.getByText("Total ₱1.00", { exact: true })).toBeVisible();
+  const pay = page.getByRole("button", { name: "Continue to Stripe" });
+  await pay.click();
+  expect(paymentRequests).toHaveLength(0);
+  await page
+    .getByRole("checkbox", { name: /I accept the Terms of Sale/ })
+    .check();
+  await page
+    .getByRole("textbox", { name: "Full name", exact: true })
+    .press("Enter");
+  expect(paymentRequests).toHaveLength(0);
+  await pay.click();
+  await expect(page.getByRole("status")).toHaveText(
+    "Synthetic payment request captured.",
+  );
+  expect(paymentRequests).toEqual([
+    expect.objectContaining({
+      market: "PH",
+      quoteHash,
+      terms: true,
+      termsVersion: "synthetic-terms",
+      items: [{ productId, quantity: 1 }],
+      payment: { gateway: "stripe" },
+    }),
+  ]);
+});
+
 test("a Singapore sandbox buyer sees PayNow processing, settlement and expiry", async ({
   page,
 }, testInfo) => {

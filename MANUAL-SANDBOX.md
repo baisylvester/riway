@@ -65,11 +65,19 @@ Run `node tests/fixtures/browser-server.mjs --assistant` to start a separate ass
 
 The protected online sandbox also runs synthetic product search. Use **Voice consent component** on the console for the isolated browser harness. The automated tests simulate microphone permission, WebM/MP4 upload, transcript review, unsupported formats and withdrawal. Hosted audio and voice playback require separate acceptance.
 
-## Email and Magazine links
+## CRM, SMS, email and Magazine links
+
+1. As **Launch test customer**, open **Submit a support request** under **Sample CRM**. Send a request with sample details.
+2. As **Launch test reviewer with MFA**, open **Queue a CRM handoff**, find the request, and choose **Queue sample CRM handoff**. The request should show **Queued**.
+3. In the sandbox console, choose **Simulate CRM timeout**. The support request should show **Retry scheduled**. Choose **Make the next CRM retry due**, then **Acknowledge sample CRM handoff**. Reopen the support request and check the sample reference and attempt count. The handoff contains only case, event and market identifiers. Use a fresh fixture to start with an empty queue.
+
+As the launch customer, open **Sample SMS preference and inbox** and save the separate opt-in. Queue a reminder, turn off the preference and save again. Confirm the reminder shows **Suppressed**. Opt in again and queue a new reminder. As the PH reviewer with MFA, choose **Deliver next sample SMS reminder** in the console. Return as the customer and open the sample inbox to verify the delivery and the sign-in-protected replenishment link.
 
 As **PH reviewer with MFA**, simulate test delivery and a hard bounce in **Notification queue**, then open **Email delivery monitoring**. The **SG staff with MFA** account has a separate market view. These controls simulate provider outcomes without sending email.
 
 Open **Approve and measure Magazine links** as the PH reviewer, approve a synthetic link to the shop, and open it once with **Necessary only** selected. The aggregate stays at zero. Enable **Analytics** in **Cookie settings**, reopen the link, then revisit the staff page to see the count. Withdraw consent and confirm another redirect leaves the count unchanged.
+
+Copy the approved link with its `market=PH` parameter. Set the storefront country to Singapore and open that link. A market choice appears and the site stays in Singapore until you confirm. Choose **Continue to Philippines** to open the original destination. Add `&lang=fil` to try the approved Filipino route. Withdraw the link and open it again from Singapore to test the fallback.
 
 ## Manual feature checklist
 
@@ -84,8 +92,6 @@ For paid tickets, open **Staff event ticket ledger** as the PH reviewer with MFA
 For checkout tax, open **Sandbox checkout tax** as the PH reviewer with MFA. Publish a fresh version and synthetic finance reference. Set `84000000-0000-4000-8000-000000000001,1000` to apply a test rate of 10% to **Synthetic qualifying goods**. Create a standard order as the buyer and verify **Included tax (test)** is ₱0.09 on the ₱1.00 total. Simulate payment, then find the order in **Billing documents** as the PH reviewer. The tax and policy version appear above the documents. An invoice or receipt must match the original tax and total. Withdraw the policy when finished. The existing order retains its tax while new quotes use the current policy.
 
 For courier tracking, create and pay for a synthetic delivery, then switch to the PH reviewer with MFA. In **Courier sandbox** reserve the selected shipment, simulate readiness and save a synthetic waybill. Download it from the staff order and verify the order buyer sees the tracking timeline. Try the delivery exception control. In the staff order, mark packing started. Return to the console and simulate **in transit**, then open the staff order and choose **Record sandbox dispatch**. Simulate **delivered** in the console and choose **Record sandbox delivery** on the staff order. The buyer sees the two milestones in **Delivery progress**. For provider acceptance, record the authorized market in `private.courier_test_markets` on the isolated database, configure the Ninja Van sandbox credentials and synthetic contacts, and verify waybill permissions on the SG sandbox. [Ninja Van API documentation](https://api-docs.ninjavan.co/)
-
-For Magazine routing, use **Magazine links** as PH staff to approve a code for the shop or a published approved product. Open the link signed out, add `?lang=fil` where enabled, and repeat in another market. Withdraw the link and verify shop fallback. The same browser route can be supplied to the Magazine app owner for device testing.
 
 For billing PDFs, use a synthetic PDF of at most 512 KiB and a simulated paid order. As the PH reviewer, open **Billing documents** with the order ID and attach the PDF with its exact total and approval reference. Switch to the buyer and download it from the order. A credit note requires the original approved document and a simulated settled refund. The reviewer can withdraw the attachment and any linked credit notes from the customer’s view.
 

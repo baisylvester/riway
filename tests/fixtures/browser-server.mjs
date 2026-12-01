@@ -362,6 +362,8 @@ const server = createServer((req, res) => {
           await tx.query("select set_config('request.jwt.claims',$1,true)", [
             JSON.stringify(user ? { sub: user.sub, role, aal: user.aal } : {}),
           ]);
+          if (manual)
+            await tx.exec("set local riway.sample_messaging_enabled='on'");
           await tx.exec(`set local role ${role}`);
           if (url.pathname.startsWith("/rest/v1/rpc/")) {
             const rpc = url.pathname.split("/").pop();
@@ -370,11 +372,14 @@ const server = createServer((req, res) => {
             const args = keys
               .map((key, index) => `${identifier(key)}=>$${index + 1}`)
               .join(",");
-            const values = keys.map((k) =>
-              typeof body[k] === "object" && body[k] !== null
-                ? JSON.stringify(body[k])
-                : body[k],
-            );
+            const values = keys.map((k) => {
+              const value = body[k];
+              if (rpc === "staff_support_crm_handoffs" && k === "p_tickets")
+                return value;
+              return typeof value === "object" && value !== null
+                ? JSON.stringify(value)
+                : value;
+            });
             const r = await tx.query(
               rowRpc.has(rpc)
                 ? `select coalesce(jsonb_agg(to_jsonb(item)), '[]'::jsonb) as value from public.${name}(${args}) as item`

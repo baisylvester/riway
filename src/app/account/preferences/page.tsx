@@ -1,15 +1,34 @@
 import { z } from "zod";
 import { requireSession } from "@/lib/data";
 import { StaffActionForm } from "@/components/staff-action-form";
+import Link from "@/components/localized-link";
 import { marketSchema, markets } from "@/lib/domain";
-import { saveReorderPreference } from "./actions";
+import {
+  queueSampleSmsReminder,
+  saveReorderPreference,
+  saveSampleSmsPreference,
+} from "./actions";
 export const metadata = { title: "Communication preferences" };
+const sampleStatus = {
+  queued: "Queued",
+  delivered: "Delivered in the sample inbox",
+  suppressed: "Suppressed",
+};
 export default async function Preferences() {
   const { client } = await requireSession();
-  const [{ data, error }, restrictions] = await Promise.all([
+  const sampleSmsEnabled = process.env.RIWAY_MANUAL_SANDBOX === "1";
+  const [{ data, error }, restrictions, sample] = await Promise.all([
     client.rpc("my_reorder_preference"),
     client.rpc("my_reminder_restrictions"),
+    sampleSmsEnabled ? client.rpc("my_sample_sms_preference") : null,
   ]);
+  const sms = z
+    .object({
+      enabled: z.boolean(),
+      revision: z.number().int().nonnegative(),
+      status: z.enum(["queued", "delivered", "suppressed"]).nullable(),
+    })
+    .safeParse(sample?.data);
   const result = z
     .object({
       emailEnabled: z.boolean(),
@@ -64,10 +83,71 @@ export default async function Preferences() {
           Privacy restriction status is temporarily unavailable.
         </p>
       )}
-      <p className="small muted">
-        SMS and messaging reminders are not available until those delivery
-        channels and their consent wording are approved.
-      </p>
+      {sampleSmsEnabled ? (
+        <section className="panel stack">
+          <h3>Sample SMS reminders</h3>
+          <p>
+            Use the sample inbox to rehearse a Philippines reorder reminder.
+          </p>
+          {sms.success ? (
+            <>
+              <StaffActionForm
+                action={saveSampleSmsPreference}
+                submit="Save sample SMS preference"
+              >
+                <input
+                  type="hidden"
+                  name="revision"
+                  value={sms.data.revision}
+                />
+                <input
+                  type="hidden"
+                  name="version"
+                  value="reorder-sms-sandbox-v1"
+                />
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    name="sms"
+                    defaultChecked={sms.data.enabled}
+                  />
+                  I agree to receive a sample reorder reminder in this sandbox.
+                  I can turn it off here.
+                </label>
+              </StaffActionForm>
+              {sms.data.enabled && sms.data.status === null && (
+                <StaffActionForm
+                  action={queueSampleSmsReminder}
+                  submit="Queue sample SMS reminder"
+                >
+                  <input
+                    type="hidden"
+                    name="revision"
+                    value={sms.data.revision}
+                  />
+                </StaffActionForm>
+              )}
+              {sms.data.status && (
+                <p>Sample SMS · {sampleStatus[sms.data.status]}</p>
+              )}
+              {sms.data.status === "delivered" && (
+                <p>
+                  <Link href="/account/replenishment">
+                    Review your replenishment schedules
+                  </Link>
+                </p>
+              )}
+            </>
+          ) : (
+            <p>Sample SMS preferences are unavailable.</p>
+          )}
+        </section>
+      ) : (
+        <p className="small muted">
+          SMS and messaging reminders are not available until those delivery
+          channels and their consent wording are approved.
+        </p>
+      )}
     </div>
   );
 }

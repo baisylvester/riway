@@ -463,6 +463,139 @@ test("launch sample accounts rehearse a Philippine order through receipt, delive
   expect((await page.request.get(receiptUrl!)).status()).toBe(404);
 });
 
+test("sample CRM handoff records timeout, retry and acknowledgement", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    process.env.RIWAY_MANUAL_SANDBOX !== "1" ||
+      testInfo.project.name !== "chromium",
+  );
+  await page.goto(consoleUrl);
+  await page
+    .getByRole("button", { name: "Launch test customer", exact: true })
+    .click();
+  await page.goto("/support");
+  const main = page.getByRole("main");
+  const subject = `Synthetic CRM handoff ${Date.now()}`;
+  await main.getByLabel("Subject").fill(subject);
+  await main
+    .getByLabel("Your message")
+    .fill("Sample case for a CRM rehearsal using only disposable data.");
+  await main.getByRole("button", { name: "Send support request" }).click();
+  await expect(
+    main.getByText("Your support request has been recorded.", { exact: true }),
+  ).toBeVisible();
+
+  await page.goto(consoleUrl);
+  await page
+    .getByRole("button", { name: "Launch test reviewer with MFA", exact: true })
+    .click();
+  await page.goto("/admin/support");
+  const ticket = main
+    .locator(".panel")
+    .filter({ has: page.getByRole("heading", { name: `${subject} · PH` }) });
+  await ticket
+    .getByRole("button", { name: "Queue sample CRM handoff" })
+    .click();
+  await expect(
+    ticket.getByText("Sample CRM handoff · Queued · 0 attempts", {
+      exact: true,
+    }),
+  ).toBeVisible();
+
+  const simulate = async (button: string, result: string) => {
+    await page.goto(consoleUrl);
+    await page.getByRole("button", { name: button, exact: true }).click();
+    await expect(page.getByRole("status")).toContainText(result);
+  };
+  await simulate("Simulate CRM timeout", "Retry scheduled.");
+  await page.goto("/admin/support");
+  await expect(
+    ticket.getByText("Sample CRM handoff · Retry scheduled · 1 attempt", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await simulate("Acknowledge sample CRM handoff", "No CRM handoff is due.");
+  await simulate("Make the next CRM retry due", "Sample CRM retry is due.");
+  await simulate("Acknowledge sample CRM handoff", "Sample CRM acknowledged:");
+  await page.goto("/admin/support");
+  await expect(
+    ticket.getByText(
+      /Sample CRM handoff · Acknowledged · 2 attempts · sample-crm:/,
+    ),
+  ).toBeVisible();
+});
+
+test("sample SMS requires a separate opt-in and suppresses queued reminders on withdrawal", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    process.env.RIWAY_MANUAL_SANDBOX !== "1" ||
+      testInfo.project.name !== "chromium",
+  );
+  const signIn = async (name: string) => {
+    await page.goto(consoleUrl);
+    await page.getByRole("button", { name, exact: true }).click();
+  };
+  const customer = "Launch test customer";
+  const operator = "Launch test reviewer with MFA";
+  await signIn(customer);
+  await page.goto("/account/preferences");
+  const main = page.getByRole("main");
+  const optIn = main.getByRole("checkbox", {
+    name: /I agree to receive a sample reorder reminder/,
+  });
+  const save = main.getByRole("button", { name: "Save sample SMS preference" });
+  const queue = main.getByRole("button", { name: "Queue sample SMS reminder" });
+  await expect(optIn).not.toBeChecked();
+  await expect(queue).toHaveCount(0);
+  await optIn.check();
+  await save.click();
+  await queue.click();
+  await expect(
+    main.getByText("Sample SMS · Queued", { exact: true }),
+  ).toBeVisible();
+  await optIn.uncheck();
+  await save.click();
+  await expect(
+    main.getByText("Sample SMS · Suppressed", { exact: true }),
+  ).toBeVisible();
+
+  const deliver = async (result: string) => {
+    await page.goto(consoleUrl);
+    await page
+      .getByRole("button", { name: "Deliver next sample SMS reminder" })
+      .click();
+    await expect(page.getByRole("status")).toContainText(result);
+  };
+  await signIn(operator);
+  await deliver("No sample SMS reminder is due.");
+  await signIn(customer);
+  await page.goto("/account/preferences");
+  await optIn.check();
+  await save.click();
+  await queue.click();
+  await expect(
+    main.getByText("Sample SMS · Queued", { exact: true }),
+  ).toBeVisible();
+  await signIn(operator);
+  await deliver("Reminder delivered to the sample inbox.");
+  await signIn(customer);
+  await page.goto("/account/preferences");
+  await expect(
+    main.getByText("Sample SMS · Delivered in the sample inbox", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  const review = main.getByRole("link", {
+    name: "Review your replenishment schedules",
+  });
+  await expect(review).toHaveAttribute("href", "/account/replenishment");
+  await expect(
+    main.getByRole("checkbox", { name: /Email me a reorder reminder/ }),
+  ).not.toBeChecked();
+});
+
 test("Magazine redirects count only with consent and email delivery is market scoped", async ({
   page,
 }, testInfo) => {

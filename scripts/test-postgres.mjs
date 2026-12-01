@@ -179,6 +179,7 @@ try {
     "locale_content.sql",
     "magazine_links.sql",
     "messaging_delivery.sql",
+    "support_crm_handoffs.sql",
     "checkout.sql",
     "operations.sql",
     "operations_monitoring.sql",

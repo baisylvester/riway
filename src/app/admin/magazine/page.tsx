@@ -2,7 +2,7 @@ import { z } from "zod";
 import Link from "@/components/localized-link";
 import { StaffActionForm } from "@/components/staff-action-form";
 import { currentMarket, session } from "@/lib/data";
-import { staffMagazineLink } from "@/lib/magazine-links";
+import { magazineHref, staffMagazineLink } from "@/lib/magazine-links";
 import { approveMagazineLink, withdrawMagazineLink } from "./actions";
 
 export const metadata = { title: "Magazine links" };
@@ -95,7 +95,9 @@ export default async function MagazineLinks({
               )}
               {!link.withdrawn && (
                 <>
-                  <a href={`/magazine/${link.code}`}>Open Magazine link</a>
+                  <a href={magazineHref(link.code, market)}>
+                    Open Magazine link
+                  </a>
                   <StaffActionForm
                     action={withdrawMagazineLink}
                     submit="Withdraw Magazine link"

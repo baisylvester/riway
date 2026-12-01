@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { Market } from "./domain";
+import { enabledLocales, isLocale, type Locale } from "./locales";
 
 export const magazineCode = z
   .string()
@@ -24,6 +26,20 @@ export const staffMagazineLink = z.object({
   withdrawn: z.boolean(),
   redirects30Days: z.number().int().nonnegative().optional(),
 });
+
+export function magazineLocale(lang: unknown, market: Market): Locale {
+  return isLocale(lang) && enabledLocales(market).includes(lang) ? lang : "en";
+}
+
+export function magazineHref(
+  code: string,
+  market: Market,
+  locale: Locale = "en",
+) {
+  const query = new URLSearchParams({ market });
+  if (locale !== "en") query.set("lang", locale);
+  return `/magazine/${code}?${query}`;
+}
 
 export function magazineLocation(code: unknown, target: unknown) {
   const approvedCode = magazineCode.safeParse(code);

@@ -20,6 +20,24 @@ export async function resolveSupport(id: string) {
     .eq("id", id);
   revalidatePath("/admin/support");
 }
+export async function queueSupportCrmHandoff(
+  _: Result,
+  f: FormData,
+): Promise<Result> {
+  if (process.env.RIWAY_MANUAL_SANDBOX !== "1")
+    return { message: "The CRM rehearsal is disabled." };
+  const id = z.uuid().safeParse(f.get("ticket"));
+  if (!id.success || !(await staff()))
+    return { message: "Staff access and MFA required." };
+  const { client } = await session();
+  const result = await client.rpc("queue_support_crm_handoff", {
+    p_ticket: id.data,
+  });
+  if (result.error || !result.data)
+    return { message: "This support request could not be queued." };
+  revalidatePath("/admin/support");
+  return { message: "Sample CRM handoff queued.", ok: true };
+}
 async function staff() {
   const access = await staffAccess();
   return access.allowed && access.mfa;

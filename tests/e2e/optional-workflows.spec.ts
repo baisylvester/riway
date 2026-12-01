@@ -78,7 +78,7 @@ test("approved Magazine links resolve by market and stop resolving after withdra
   const entry = main.getByRole("article").filter({ hasText: code });
   await expect(
     entry.getByRole("link", { name: "Open Magazine link" }),
-  ).toBeVisible();
+  ).toHaveAttribute("href", `/magazine/${code}?market=PH`);
 
   const url = `/magazine/${code}?lang=fil&next=https://example.invalid`;
   const open = await request.get(url, { maxRedirects: 0 });
@@ -93,11 +93,47 @@ test("approved Magazine links resolve by market and stop resolving after withdra
   });
   expect(wrong.headers().location).toBe("/shop");
 
+  const portable = `/magazine/${code}?market=PH&lang=fil`;
+  const forged = await request.post(portable, {
+    maxRedirects: 0,
+    headers: { Origin: "https://example.invalid" },
+  });
+  expect(forged.status()).toBe(403);
+  await context.addCookies([
+    {
+      name: "riway-market",
+      value: "SG",
+      domain: new URL(page.url()).hostname,
+      path: "/",
+    },
+  ]);
+  await page.goto(portable);
+  await expect(
+    main.getByRole("heading", { name: "Open the Philippines shop?" }),
+  ).toBeVisible();
+  const shopCookie = async () =>
+    (await context.cookies()).find(({ name }) => name === "riway-market")
+      ?.value;
+  expect(await shopCookie()).toBe("SG");
+  await main.getByRole("button", { name: "Continue to Philippines" }).click();
+  await expect(page).toHaveURL(
+    new RegExp(
+      `/fil/shop/synthetic-qualifier-desktop\\?.*utm_campaign=${code}`,
+    ),
+  );
+  expect(await shopCookie()).toBe("PH");
+  await page.goto("/admin/magazine");
+
   await entry.getByRole("checkbox").check();
   await entry.getByRole("button", { name: "Withdraw Magazine link" }).click();
   await expect(entry.getByText(/Withdrawn/)).toBeVisible();
   const closed = await request.get(url, { maxRedirects: 0 });
   expect(closed.headers().location).toBe("/fil/shop");
+  const closedPortable = await request.get(portable, {
+    maxRedirects: 0,
+    headers: { Cookie: "riway-market=SG" },
+  });
+  expect(closedPortable.headers().location).toBe("/shop");
 });
 
 test("a qualifying purchase releases held volume only after matched RIWAY evidence", async ({
@@ -924,7 +960,7 @@ test("assistant hands health questions to support and refuses another account's 
     page.getByRole("link", { name: "Talk to RIWAY support" }),
   ).toBeVisible();
   const response = await context.request.post("/api/assistant", {
-    headers: { origin: "http://127.0.0.1:4174" },
+    headers: { origin: new URL(page.url()).origin },
     data: { mode: "order", orderId: "99000000-0000-4000-8000-000000000099" },
   });
   expect(response.status()).toBe(404);

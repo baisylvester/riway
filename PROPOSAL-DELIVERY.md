@@ -1,5 +1,13 @@
 # RIWAY proposal implementation evidence
 
+## Messaging and connected apps · 1 December 2026
+
+The disposable CRM rehearsal connects an ordinary support request to a market-scoped staff handoff. The queue records the initiating staff action and uses a stable event ID, bounded retries, and one acknowledged outcome. The fixture simulates the receiver. The connector projection includes identifiers and market routing data.
+
+The disposable SMS rehearsal separates opt-in from email, queues once per consent revision and suppresses pending previews after withdrawal or an applicable privacy restriction. Reviewers simulate delivery into the buyer's sample inbox. The rehearsal does not request a phone number.
+
+Approved Magazine links can pin the destination market. Visitors in another market confirm the switch before the site changes their preference or counts an opted-in redirect. Legacy links still resolve in the current market. Email monitoring derives a market from new support, event, enrolment and fulfilment notifications. It also backfills recent records where the source market is stable.
+
 ## First-order rehearsal · 1 December 2026
 
 The disposable Philippine sandbox has a separate launch customer, MFA reviewer, and stocked sample product. The browser rehearsal verifies the quote, simulated settlement, staff receipt publication, owner-only download, dispatch and delivery, and the approved refund for the same order. The release also combines the signed Resend delivery status and consent-gated Magazine attribution changes with assistant checkout.

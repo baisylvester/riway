@@ -1,22 +1,52 @@
 import { currentMarket } from "@/lib/data";
-import { db } from "@/lib/supabase/server";
-import { enabledLocales, isLocale, localizedHref } from "@/lib/locales";
-import { magazineCode, magazineLocation } from "@/lib/magazine-links";
+import { localizedHref } from "@/lib/locales";
+import {
+  magazineCode,
+  magazineHref,
+  magazineLocale,
+  magazineLocation,
+} from "@/lib/magazine-links";
+import { approvedMagazineDestination } from "@/lib/magazine-resolution";
 import { allowsMagazineAttribution } from "@/lib/consent";
+import { marketSchema } from "@/lib/domain";
+import { sameOrigin } from "@/lib/http";
+import { marketCookieName, marketCookieOptions } from "@/lib/market-cookie";
 import { createClient } from "@supabase/supabase-js";
+import { NextResponse } from "next/server";
 
-export async function GET(
-  request: Request,
-  { params }: { params: Promise<{ code: string }> },
-) {
+type Context = { params: Promise<{ code: string }> };
+
+function redirectTo(location: string, status = 307) {
+  return new NextResponse(null, {
+    status,
+    headers: {
+      Location: location,
+      "Cache-Control": "private, no-store",
+      "X-Robots-Tag": "noindex",
+    },
+  });
+}
+
+export async function GET(request: Request, { params }: Context) {
   const code = magazineCode.safeParse((await params).code);
   const market = await currentMarket();
-  const requestedLocale = new URL(request.url).searchParams.get("lang");
-  const locale =
-    isLocale(requestedLocale) &&
-    enabledLocales(market).includes(requestedLocale)
-      ? requestedLocale
-      : "en";
+  const query = new URL(request.url).searchParams;
+  const locale = magazineLocale(query.get("lang"), market);
+  if (query.has("market")) {
+    const selected = marketSchema.safeParse(query.get("market"));
+    if (!code.success || !selected.success)
+      return redirectTo(localizedHref("/shop", locale));
+    if (selected.data !== market) {
+      if (!(await approvedMagazineDestination(selected.data, code.data)))
+        return redirectTo(localizedHref("/shop", locale));
+      const nextLocale = magazineLocale(query.get("lang"), selected.data);
+      const choice = magazineHref(code.data, selected.data, nextLocale).replace(
+        "/magazine/",
+        "/magazine/choose/",
+      );
+      return redirectTo(choice);
+    }
+  }
   let target: unknown = null;
   if (code.success) {
     const args = {
@@ -46,18 +76,30 @@ export async function GET(
         // Optional measurement cannot interrupt navigation.
       }
     }
-    if (!resolved) {
-      const client = await db();
-      const result = await client.rpc("resolve_magazine_link", args);
-      if (!result.error) target = result.data;
-    }
+    if (!resolved)
+      target = await approvedMagazineDestination(market, code.data);
   }
-  return new Response(null, {
-    status: 307,
-    headers: {
-      Location: localizedHref(magazineLocation(code.data, target), locale),
-      "Cache-Control": "private, no-store",
-      "X-Robots-Tag": "noindex",
-    },
-  });
+  return redirectTo(localizedHref(magazineLocation(code.data, target), locale));
+}
+
+export async function POST(request: Request, { params }: Context) {
+  if (!sameOrigin(request)) return new Response(null, { status: 403 });
+  const query = new URL(request.url).searchParams;
+  const target = marketSchema.safeParse(query.get("market"));
+  const code = magazineCode.safeParse((await params).code);
+  if (
+    !target.success ||
+    !code.success ||
+    !(await approvedMagazineDestination(target.data, code.data))
+  )
+    return redirectTo("/shop", 303);
+
+  const url = magazineHref(
+    code.data,
+    target.data,
+    magazineLocale(query.get("lang"), target.data),
+  );
+  const response = redirectTo(url, 303);
+  response.cookies.set(marketCookieName, target.data, marketCookieOptions());
+  return response;
 }

@@ -882,6 +882,65 @@ export async function createManualSandbox(
     return `Simulated test email outcome: ${outcome.replaceAll("_", " ")}.`;
   }
 
+  async function simulateCrm(identity, outcome) {
+    if (!isPhReviewer(identity))
+      throw new Error("Use the PH reviewer with MFA for CRM simulation.");
+    return pg.transaction(async (tx) => {
+      await tx.exec("set local riway.sample_messaging_enabled='on'");
+      if (outcome === "advance") {
+        const { rows } = await tx.query(
+          `update private.support_crm_handoffs set due_at=now()
+            where id=(select id from private.support_crm_handoffs
+              where market='PH' and status='retry' order by due_at,id limit 1)
+            returning id`,
+        );
+        return rows.length
+          ? "Sample CRM retry is due."
+          : "No CRM retry is scheduled.";
+      }
+      await tx.exec("set local role service_role");
+      const {
+        rows: [job],
+      } = await tx.query(
+        "select * from public.claim_support_crm_handoffs('PH',1)",
+      );
+      if (!job) return "No CRM handoff is due.";
+      const reference =
+        outcome === "acknowledged" ? `sample-crm:${job.id}` : null;
+      const {
+        rows: [{ applied }],
+      } = await tx.query(
+        "select public.finish_support_crm_handoff($1,$2,$3,$4) as applied",
+        [job.id, job.lease, outcome, reference],
+      );
+      if (!applied)
+        throw new Error("The sample CRM result could not be recorded.");
+      if (reference) return `Sample CRM acknowledged: ${reference}.`;
+      return job.attempts < 5
+        ? "Sample CRM timeout. Retry scheduled."
+        : "Sample CRM timeout. Retry budget exhausted.";
+    });
+  }
+
+  async function simulateSms(identity) {
+    if (!isPhReviewer(identity))
+      throw new Error("Use the PH reviewer with MFA for SMS simulation.");
+    return pg.transaction(async (tx) => {
+      await tx.exec("set local riway.sample_messaging_enabled='on'");
+      await tx.exec("set local role service_role");
+      const {
+        rows: [{ result }],
+      } = await tx.query(
+        "select public.deliver_sample_sms_reminder() as result",
+      );
+      return {
+        delivered: "Reminder delivered to the sample inbox.",
+        suppressed: "Sample SMS reminder suppressed.",
+        empty: "No sample SMS reminder is due.",
+      }[result];
+    });
+  }
+
   async function render(res, identity, message) {
     const { rows: schedules } = await pg.query(
       "select s.id,p.name from private.replenishment_schedules s join public.products p on p.id=s.product_id where s.user_id=$1 and s.state='active' order by p.name",
@@ -1082,8 +1141,24 @@ export async function createManualSandbox(
       <p>${links([
         ["Email delivery monitoring", "/admin/monitoring?market=PH"],
         ["Approve and measure Magazine links", "/admin/magazine"],
+        ["Sample SMS preference and inbox", "/account/preferences"],
       ])}</p>
+      ${isPhReviewer(identity) ? form(button("sms:deliver", "Deliver next sample SMS reminder")) : ""}
       ${table(["Kind", "Status", "Count"], mail)}</section>
+      <section><h2>Sample CRM</h2><p>${links([
+        ["Submit a support request", "/support"],
+        ["Queue a CRM handoff", "/admin/support"],
+      ])}</p>
+      <p>The handoff contains a case ID, an event ID, and a market. Use the PH reviewer with MFA to simulate a response for the first due handoff.</p>
+      ${
+        isPhReviewer(identity)
+          ? form(
+              button("crm:acknowledged", "Acknowledge sample CRM handoff") +
+                button("crm:retry", "Simulate CRM timeout") +
+                button("crm:advance", "Make the next CRM retry due"),
+            )
+          : ""
+      }</section>
       <section><h2>More workflows</h2><p>${links([
         ["Distributor", "/distributor"],
         ["Library", "/distributor/library"],
@@ -1212,6 +1287,12 @@ export async function createManualSandbox(
         message = await compensation(option);
       else if (kind === "refund" && ["succeeded", "failed"].includes(option))
         message = await refund(option);
+      else if (
+        kind === "crm" &&
+        ["acknowledged", "retry", "advance"].includes(option)
+      )
+        message = await simulateCrm(identity, option);
+      else if (action === "sms:deliver") message = await simulateSms(identity);
       else if (
         kind === "email" &&
         ["delivered", "hard_bounce"].includes(option)

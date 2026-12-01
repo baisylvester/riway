@@ -59,6 +59,30 @@ export default async function Monitoring({
       })
     : null;
   const health = integrationHealthSchema.safeParse(response?.data);
+  const delivery =
+    health.success && market
+      ? z
+          .array(
+            z.object({
+              mode: z.enum(["test", "live"]),
+              outcome: z.enum([
+                "accepted",
+                "delayed",
+                "delivered",
+                "bounced",
+                "hard_bounce",
+                "complained",
+                "suppressed",
+                "failed",
+              ]),
+              total: z.number().int().nonnegative(),
+            }),
+          )
+          .safeParse(
+            (await client.rpc("staff_resend_delivery", { p_market: market }))
+              .data,
+          )
+      : null;
   const alerts =
     market && deployment && health.success
       ? z
@@ -107,6 +131,27 @@ export default async function Monitoring({
           <p className="small muted">
             Checked at {utc(health.data.checkedAt)} UTC.
           </p>
+          <h2>Email delivery</h2>
+          <p className="small muted">
+            Market notifications submitted in the past seven days. Accepted
+            messages are awaiting a verified delivery outcome.
+          </p>
+          {delivery?.success ? (
+            delivery.data.length ? (
+              <ul>
+                {delivery.data.map(({ mode, outcome, total }) => (
+                  <li key={mode + outcome}>
+                    {mode === "test" ? "Test" : "Live"} ·{" "}
+                    {outcome.replaceAll("_", " ")} · {total}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>No market notifications were submitted in this period.</p>
+            )
+          ) : (
+            <p>Delivery status is unavailable.</p>
+          )}
           <h2>Scheduled workers</h2>
           {deployment ? (
             <>

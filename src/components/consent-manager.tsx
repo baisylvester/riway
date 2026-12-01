@@ -129,6 +129,7 @@ function publicEnv() {
   return {
     NEXT_PUBLIC_GA4_MEASUREMENT_ID: process.env.NEXT_PUBLIC_GA4_MEASUREMENT_ID,
     NEXT_PUBLIC_META_PIXEL_ID: process.env.NEXT_PUBLIC_META_PIXEL_ID,
+    NEXT_PUBLIC_MAGAZINE_ANALYTICS: process.env.NEXT_PUBLIC_MAGAZINE_ANALYTICS,
   };
 }
 
@@ -143,6 +144,7 @@ export function ConsentManager({
   const started = useRef({ ga4: false });
   const path = usePathname();
   const enabled = measurementConfigured(config);
+  const analytics = Boolean(config.ga4 || config.magazine);
 
   useEffect(() => {
     if (!enabled) return;
@@ -213,6 +215,7 @@ export function ConsentManager({
         also use{" "}
         {[
           config.ga4 && "Google Analytics to understand how the site is used",
+          config.magazine && "anonymous totals to measure Magazine links",
           config.pixel && "Meta Pixel to measure advertising",
         ]
           .filter(Boolean)
@@ -236,14 +239,14 @@ export function ConsentManager({
             <input type="checkbox" checked disabled />
             <span>Necessary (always on)</span>
           </label>
-          {config.ga4 && (
+          {analytics && (
             <label className="checkbox">
               <input
                 type="checkbox"
                 name="analytics"
                 defaultChecked={consent?.analytics ?? false}
               />
-              <span>Analytics (Google Analytics)</span>
+              <span>Analytics</span>
             </label>
           )}
           {config.pixel && (
@@ -276,9 +279,7 @@ export function ConsentManager({
           </button>
           <button
             className="button"
-            onClick={() =>
-              save({ analytics: !!config.ga4, marketing: !!config.pixel })
-            }
+            onClick={() => save({ analytics, marketing: !!config.pixel })}
           >
             Allow all
           </button>

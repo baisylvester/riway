@@ -75,6 +75,38 @@ describe("notification worker preflight", () => {
     expect(mocks.rpc).toHaveBeenCalledWith("claim_notifications");
     expect(await response.json()).toMatchObject({ processed: 0, sent: 0 });
   });
+  it("suppresses an optional email after a verified provider block without sending it", async () => {
+    const job = {
+      id: "job",
+      lease: "lease",
+      recipient: "owner@example.invalid",
+      kind: "reorder_reminder",
+    };
+    const send = vi.fn();
+    mocks.provider.mockReturnValue({ send });
+    mocks.rpc.mockImplementation(async (name: string) => ({
+      data:
+        name === "claim_notifications"
+          ? [job]
+          : name === "prepare_notification_delivery"
+            ? "suppressed"
+            : true,
+      error: null,
+    }));
+    expect((await POST(request())).status).toBe(200);
+    expect(send).not.toHaveBeenCalled();
+    expect(mocks.rpc).toHaveBeenCalledWith("prepare_notification_delivery", {
+      p_job: job.id,
+      p_lease: job.lease,
+      p_mode: "test",
+    });
+    expect(mocks.rpc).toHaveBeenCalledWith("finish_notification", {
+      job: job.id,
+      token: job.lease,
+      result: "suppressed",
+      reference: null,
+    });
+  });
   it("queues due sales reports for the report day before claiming", async () => {
     await POST(request());
     expect(mocks.rpc).toHaveBeenCalledWith("queue_sales_reports", {

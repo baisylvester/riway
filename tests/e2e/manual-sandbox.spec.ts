@@ -278,6 +278,424 @@ test("assistant checkout waits for the customer's explicit payment button", asyn
   ]);
 });
 
+test("launch sample accounts rehearse a Philippine order through receipt, delivery and refund", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    process.env.RIWAY_MANUAL_SANDBOX !== "1" ||
+      testInfo.project.name !== "chromium",
+  );
+  test.setTimeout(60000);
+  const signIn = async (name: string) => {
+    await page.goto(consoleUrl);
+    await page.getByRole("button", { name, exact: true }).click();
+  };
+  const main = page.getByRole("main");
+  await signIn("Launch test customer");
+  await page.goto("/shop/synthetic-launch-product");
+  await main
+    .getByRole("button", { name: "Add to bag for review", exact: true })
+    .click();
+  await page.goto("/checkout");
+  await main
+    .getByRole("button", { name: "Review current total", exact: true })
+    .click();
+  await expect(
+    main.getByText("Total ₱5.00", { exact: true }).filter({ visible: true }),
+  ).toBeVisible();
+  await page.goto(consoleUrl);
+  await page.locator('select[name="product"]').selectOption("launch");
+  await page
+    .getByRole("checkbox", {
+      name: "Accept synthetic Terms of Sale",
+      exact: true,
+    })
+    .check();
+  await page
+    .getByRole("button", { name: "Create pending order", exact: true })
+    .click();
+  const status = page.getByRole("status");
+  await expect(status).toContainText("Created pending order");
+  const order = (await status.innerText()).match(/order ([a-f0-9-]{36})/)?.[1];
+  expect(order).toBeTruthy();
+  await page.locator('select[name="order"]').selectOption(order!);
+  await page
+    .getByRole("button", { name: "Simulate payment", exact: true })
+    .click();
+  await expect(status).toContainText(`${order}: paid.`);
+
+  await signIn("Launch test reviewer with MFA");
+  await page.goto(`/admin/billing?order=${order}`);
+  const formFor = (label: string) =>
+    main
+      .locator("form")
+      .filter({ visible: true })
+      .filter({ has: page.getByRole("button", { name: label, exact: true }) });
+  await main
+    .getByText("Record an issued invoice or receipt", { exact: true })
+    .filter({ visible: true })
+    .click();
+  const receipt = formFor("Publish approved invoice or receipt");
+  await receipt
+    .getByRole("combobox", { name: "Document type" })
+    .selectOption("receipt");
+  const number = `QA-LAUNCH-${order!.slice(0, 8)}`;
+  for (const [name, value] of [
+    ["Issuer", "Synthetic finance"],
+    ["Issued document number", number],
+    ["Issue date", new Date().toISOString().slice(0, 10)],
+    ["Document total", "5.00"],
+    ["Tax included in document total", "0.00"],
+    ["Finance approval reference", "SYNTHETIC-LAUNCH-FINANCE"],
+  ])
+    await receipt.getByLabel(name, { exact: true }).fill(value);
+  const pdf = Buffer.from("%PDF-1.4\n% Synthetic receipt fixture\n%%EOF\n");
+  await receipt.getByLabel("Issued PDF", { exact: true }).setInputFiles({
+    name: "sample-receipt.pdf",
+    mimeType: "application/pdf",
+    buffer: pdf,
+  });
+  await receipt
+    .getByRole("checkbox", { name: /I reviewed the issued PDF/ })
+    .check();
+  await receipt
+    .getByRole("button", { name: "Publish approved invoice or receipt" })
+    .click();
+  await expect(
+    main.getByRole("heading", { name: `Receipt ${number}` }),
+  ).toBeVisible();
+
+  const staffOrder = `/admin/orders?order=${order}`;
+  await page.goto(staffOrder);
+  await main
+    .getByRole("checkbox", { name: /This update is shown to the customer/ })
+    .check();
+  await main.getByRole("button", { name: "Mark as packing started" }).click();
+  await expect(
+    main.getByRole("region", { name: "Delivery progress" }),
+  ).toContainText("Being packed");
+  await page.goto(consoleUrl);
+  async function carrier(name: string, result: string) {
+    await page.getByLabel("Courier order").selectOption(order!);
+    await page.getByRole("button", { name, exact: true }).click();
+    await expect(status).toContainText(result);
+  }
+  await carrier("Reserve synthetic courier shipment", ": accepted.");
+  await carrier("Simulate carrier in transit", "in_transit: recorded.");
+  await page.goto(staffOrder);
+  await main
+    .getByRole("checkbox", {
+      name: /I reviewed the carrier event for this test order/,
+    })
+    .check();
+  await main.getByRole("button", { name: "Record sandbox dispatch" }).click();
+  await expect(
+    main.getByRole("region", { name: "Delivery progress" }),
+  ).toContainText("Dispatched");
+  await page.goto(consoleUrl);
+  await carrier("Simulate carrier delivered", "delivered: recorded.");
+  await page.goto(staffOrder);
+  await main
+    .getByRole("checkbox", {
+      name: /I reviewed the carrier event for this test order/,
+    })
+    .check();
+  await main.getByRole("button", { name: "Record sandbox delivery" }).click();
+  await expect(
+    main.getByRole("region", { name: "Delivery progress" }),
+  ).toContainText("Verified sandbox carrier delivery.");
+
+  await signIn("Launch test customer");
+  const buyerOrder = `/account/orders/${order}`;
+  await page.goto(buyerOrder);
+  await expect(
+    main.getByRole("region", { name: "Delivery progress" }),
+  ).toContainText("Delivered");
+  const receiptUrl = await main
+    .getByRole("link", { name: `Download receipt ${number} PDF` })
+    .getAttribute("href");
+  expect(await (await page.request.get(receiptUrl!)).body()).toEqual(pdf);
+  await main
+    .getByText("Request a return, refund or paid cancellation", { exact: true })
+    .filter({ visible: true })
+    .click();
+  const intake = formFor("Submit request for review");
+  await intake
+    .getByRole("textbox", { name: "Reason" })
+    .fill("Synthetic launch rehearsal refund.");
+  await intake.getByRole("checkbox", { name: /I request review/ }).check();
+  await intake
+    .getByRole("button", { name: "Submit request for review" })
+    .click();
+  await expect(
+    main
+      .getByText(/Synthetic launch rehearsal refund\./)
+      .filter({ visible: true }),
+  ).toBeVisible();
+
+  await signIn("Launch test reviewer with MFA");
+  await page.goto(`/admin/returns?order=${order}`);
+  await main
+    .getByText("Approve full or partial refund", { exact: true })
+    .filter({ visible: true })
+    .click();
+  const refund = formFor("Approve refund amounts");
+  await refund.locator('input[type="number"]').fill("5.00");
+  await refund
+    .getByRole("textbox", { name: "Refund authorization reference" })
+    .fill("SYNTHETIC-LAUNCH-REFUND");
+  await refund
+    .getByRole("checkbox", { name: /I verified eligibility/ })
+    .check();
+  await refund.getByRole("button", { name: "Approve refund amounts" }).click();
+  await expect(
+    main.getByText(/Approved, awaiting dispatch/).filter({ visible: true }),
+  ).toBeVisible();
+  await page.goto(consoleUrl);
+  await page.getByRole("button", { name: "Settle approved refund" }).click();
+  await expect(status).toContainText(": succeeded.");
+  await signIn("Launch test customer");
+  await page.goto(buyerOrder);
+  await expect(
+    main.getByText(/Payment: refunded/i).filter({ visible: true }),
+  ).toBeVisible();
+  await signIn("Existing customer");
+  expect((await page.request.get(receiptUrl!)).status()).toBe(404);
+});
+
+test("sample CRM handoff records timeout, retry and acknowledgement", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    process.env.RIWAY_MANUAL_SANDBOX !== "1" ||
+      testInfo.project.name !== "chromium",
+  );
+  await page.goto(consoleUrl);
+  await page
+    .getByRole("button", { name: "Launch test customer", exact: true })
+    .click();
+  await page.goto("/support");
+  const main = page.getByRole("main");
+  const subject = `Synthetic CRM handoff ${Date.now()}`;
+  await main.getByLabel("Subject").fill(subject);
+  await main
+    .getByLabel("Your message")
+    .fill("Sample case for a CRM rehearsal using only disposable data.");
+  await main.getByRole("button", { name: "Send support request" }).click();
+  await expect(
+    main.getByText("Your support request has been recorded.", { exact: true }),
+  ).toBeVisible();
+
+  await page.goto(consoleUrl);
+  await page
+    .getByRole("button", { name: "Launch test reviewer with MFA", exact: true })
+    .click();
+  await page.goto("/admin/support");
+  const ticket = main
+    .locator(".panel")
+    .filter({ has: page.getByRole("heading", { name: `${subject} · PH` }) });
+  await ticket
+    .getByRole("button", { name: "Queue sample CRM handoff" })
+    .click();
+  await expect(
+    ticket.getByText("Sample CRM handoff · Queued · 0 attempts", {
+      exact: true,
+    }),
+  ).toBeVisible();
+
+  const simulate = async (button: string, result: string) => {
+    await page.goto(consoleUrl);
+    await page.getByRole("button", { name: button, exact: true }).click();
+    await expect(page.getByRole("status")).toContainText(result);
+  };
+  await simulate("Simulate CRM timeout", "Retry scheduled.");
+  await page.goto("/admin/support");
+  await expect(
+    ticket.getByText("Sample CRM handoff · Retry scheduled · 1 attempt", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await simulate("Acknowledge sample CRM handoff", "No CRM handoff is due.");
+  await simulate("Make the next CRM retry due", "Sample CRM retry is due.");
+  await simulate("Acknowledge sample CRM handoff", "Sample CRM acknowledged:");
+  await page.goto("/admin/support");
+  await expect(
+    ticket.getByText(
+      /Sample CRM handoff · Acknowledged · 2 attempts · sample-crm:/,
+    ),
+  ).toBeVisible();
+});
+
+test("sample SMS requires a separate opt-in and suppresses queued reminders on withdrawal", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    process.env.RIWAY_MANUAL_SANDBOX !== "1" ||
+      testInfo.project.name !== "chromium",
+  );
+  const signIn = async (name: string) => {
+    await page.goto(consoleUrl);
+    await page.getByRole("button", { name, exact: true }).click();
+  };
+  const customer = "Launch test customer";
+  const operator = "Launch test reviewer with MFA";
+  await signIn(customer);
+  await page.goto("/account/preferences");
+  const main = page.getByRole("main");
+  const optIn = main.getByRole("checkbox", {
+    name: /I agree to receive a sample reorder reminder/,
+  });
+  const save = main.getByRole("button", { name: "Save sample SMS preference" });
+  const queue = main.getByRole("button", { name: "Queue sample SMS reminder" });
+  await expect(optIn).not.toBeChecked();
+  await expect(queue).toHaveCount(0);
+  await optIn.check();
+  await save.click();
+  await queue.click();
+  await expect(
+    main.getByText("Sample SMS · Queued", { exact: true }),
+  ).toBeVisible();
+  await optIn.uncheck();
+  await save.click();
+  await expect(
+    main.getByText("Sample SMS · Suppressed", { exact: true }),
+  ).toBeVisible();
+
+  const deliver = async (result: string) => {
+    await page.goto(consoleUrl);
+    await page
+      .getByRole("button", { name: "Deliver next sample SMS reminder" })
+      .click();
+    await expect(page.getByRole("status")).toContainText(result);
+  };
+  await signIn(operator);
+  await deliver("No sample SMS reminder is due.");
+  await signIn(customer);
+  await page.goto("/account/preferences");
+  await optIn.check();
+  await save.click();
+  await queue.click();
+  await expect(
+    main.getByText("Sample SMS · Queued", { exact: true }),
+  ).toBeVisible();
+  await signIn(operator);
+  await deliver("Reminder delivered to the sample inbox.");
+  await signIn(customer);
+  await page.goto("/account/preferences");
+  await expect(
+    main.getByText("Sample SMS · Delivered in the sample inbox", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  const review = main.getByRole("link", {
+    name: "Review your replenishment schedules",
+  });
+  await expect(review).toHaveAttribute("href", "/account/replenishment");
+  await expect(
+    main.getByRole("checkbox", { name: /Email me a reorder reminder/ }),
+  ).not.toBeChecked();
+});
+
+test("Magazine redirects count only with consent and email delivery is market scoped", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    process.env.RIWAY_MANUAL_SANDBOX !== "1" ||
+      testInfo.project.name !== "chromium",
+  );
+  await page.goto(consoleUrl);
+  await page
+    .getByRole("button", { name: "PH reviewer with MFA", exact: true })
+    .click();
+  await page.goto("/admin/magazine");
+  await page
+    .getByRole("button", { name: "Necessary only", exact: true })
+    .click();
+  const main = page.getByRole("main");
+  await main.getByLabel("Link code").fill("synthetic-magazine-consent");
+  await main.getByLabel("Approval reference").fill("SYNTHETIC-CONSENT-TEST");
+  await main.getByRole("checkbox", { name: /verified this link/ }).check();
+  await main.getByRole("button", { name: "Approve Magazine link" }).click();
+  const entry = main
+    .getByRole("article")
+    .filter({ hasText: "synthetic-magazine-consent" });
+  const link = "/magazine/synthetic-magazine-consent";
+  const count = (value: number) =>
+    entry.getByText("Opted-in redirects in the past 30 days " + value, {
+      exact: true,
+    });
+  await expect(count(0)).toBeVisible();
+  await page.goto(link);
+  await expect(page).toHaveURL(/\/shop\?utm_source=riway_magazine/);
+  await page.goto("/admin/magazine");
+  await expect(count(0)).toBeVisible();
+
+  await page
+    .getByRole("button", { name: "Cookie settings", exact: true })
+    .first()
+    .click();
+  const choices = page.getByRole("dialog", { name: "Cookie choices" });
+  await choices
+    .getByRole("checkbox", { name: "Analytics", exact: true })
+    .check();
+  await choices.getByRole("button", { name: "Save choices" }).click();
+  await page.goto(link);
+  await page.goto("/admin/magazine");
+  await expect(count(1)).toBeVisible();
+  await page
+    .getByRole("button", { name: "Cookie settings", exact: true })
+    .first()
+    .click();
+  await choices
+    .getByRole("checkbox", { name: "Analytics", exact: true })
+    .uncheck();
+  await choices.getByRole("button", { name: "Save choices" }).click();
+  await page.goto(link);
+  await page.goto("/admin/magazine");
+  await expect(count(1)).toBeVisible();
+
+  await page.goto("/legal/cookies");
+  await expect(
+    main.getByText(
+      /count visits through approved Magazine links by link and day/,
+    ),
+  ).toBeVisible();
+
+  await page.goto(consoleUrl);
+  await page
+    .getByRole("button", { name: "Simulate test email delivery", exact: true })
+    .click();
+  await expect(page.getByRole("status")).toContainText(
+    "Simulated test email outcome: delivered.",
+  );
+  await page
+    .getByRole("button", {
+      name: "Simulate test email hard bounce",
+      exact: true,
+    })
+    .click();
+  await expect(page.getByRole("status")).toContainText(
+    "Simulated test email outcome: hard bounce.",
+  );
+  await page.goto("/admin/monitoring?market=PH");
+  await expect(
+    main.getByText("Test · delivered · 1", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    main.getByText("Test · hard bounce · 1", { exact: true }),
+  ).toBeVisible();
+  await page.goto(consoleUrl);
+  await page
+    .getByRole("button", { name: "SG staff with MFA", exact: true })
+    .click();
+  await page.goto("/admin/monitoring?market=SG");
+  await expect(
+    main.getByText("No market notifications were submitted in this period.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+});
+
 test("a Singapore sandbox buyer sees PayNow processing, settlement and expiry", async ({
   page,
 }, testInfo) => {

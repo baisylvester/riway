@@ -13,6 +13,17 @@ To run a second local copy, use a separate checkout and set `RIWAY_SANDBOX_APP_P
 
 The console is part of the test fixture and listens only on loopback. It uses synthetic users and an in-memory database running the repository migrations. Ordinary screens and staff forms run the app’s normal permission and database routines. The console creates orders and delivers simulated outcomes to those database routines because hosted auth and providers are disconnected. These controls send no external credentials, payments, or email. Local recordings are optional in the voice consent fixture.
 
+## First-order rehearsal
+
+Use **Launch test customer** for the buyer and **Launch test reviewer with MFA** for Philippine operations and compliance. The buyer starts with the sample sponsor `QAFIXTURE`. Use **Synthetic launch product**, a separate ₱5.00 sample SKU with its own stock. Use **Existing customer** to check that another buyer cannot open the launch customer's order or download its receipt.
+
+1. As the launch customer, add the launch product from **Shop** and review the ₱5.00 checkout quote. In the console select **Synthetic launch product**, accept the synthetic terms, and create a pending delivery order. Save its UUID and simulate payment.
+2. As the launch reviewer, open **Billing documents** with that UUID. Attach a sample receipt PDF for ₱5.00 with ₱0.00 tax and a synthetic finance reference. Confirm the buyer can download it.
+3. Open **Orders** as the launch reviewer and mark packing started. In **Courier sandbox** reserve the sample shipment, simulate **in transit**, and record dispatch on the staff order. Simulate **delivered** and record delivery. Check the buyer's delivery timeline.
+4. As the launch customer, request a return or refund from the order. As the launch reviewer, approve ₱5.00 on **Returns**, then use **Settle approved refund** in the console. Run this on a fresh fixture so that the sample refund is first in the queue. The order should show refunded.
+
+The identities, stock, receipts, courier and payment outcomes are disposable. Use the console buttons to switch identities. Email addresses use `example.invalid` and have no mailbox. Hosted acceptance uses RIWAY's approved provider sandbox accounts and fixtures.
+
 To test guest checkout, sign out and request a code at **Checkout review** using `guest@example.invalid`. Refresh the console in a second tab and read **Guest verification inbox**. Try an incorrect code, then enter the current six-digit code at checkout. It expires after five minutes or five unsuccessful attempts. Open the account to verify the guest identity. Signing in with this address again uses the same synthetic account.
 
 ## Temporary online testing
@@ -54,6 +65,20 @@ Run `node tests/fixtures/browser-server.mjs --assistant` to start a separate ass
 
 The protected online sandbox also runs synthetic product search. Use **Voice consent component** on the console for the isolated browser harness. The automated tests simulate microphone permission, WebM/MP4 upload, transcript review, unsupported formats and withdrawal. Hosted audio and voice playback require separate acceptance.
 
+## CRM, SMS, email and Magazine links
+
+1. As **Launch test customer**, open **Submit a support request** under **Sample CRM**. Send a request with sample details.
+2. As **Launch test reviewer with MFA**, open **Queue a CRM handoff**, find the request, and choose **Queue sample CRM handoff**. The request should show **Queued**.
+3. In the sandbox console, choose **Simulate CRM timeout**. The support request should show **Retry scheduled**. Choose **Make the next CRM retry due**, then **Acknowledge sample CRM handoff**. Reopen the support request and check the sample reference and attempt count. The handoff contains only case, event and market identifiers. Use a fresh fixture to start with an empty queue.
+
+As the launch customer, open **Sample SMS preference and inbox** and save the separate opt-in. Queue a reminder, turn off the preference and save again. Confirm the reminder shows **Suppressed**. Opt in again and queue a new reminder. As the PH reviewer with MFA, choose **Deliver next sample SMS reminder** in the console. Return as the customer and open the sample inbox to verify the delivery and the sign-in-protected replenishment link.
+
+As **PH reviewer with MFA**, simulate test delivery and a hard bounce in **Notification queue**, then open **Email delivery monitoring**. The **SG staff with MFA** account has a separate market view. These controls simulate provider outcomes without sending email.
+
+Open **Approve and measure Magazine links** as the PH reviewer, approve a synthetic link to the shop, and open it once with **Necessary only** selected. The aggregate stays at zero. Enable **Analytics** in **Cookie settings**, reopen the link, then revisit the staff page to see the count. Withdraw consent and confirm another redirect leaves the count unchanged.
+
+Copy the approved link with its `market=PH` parameter. Set the storefront country to Singapore and open that link. A market choice appears and the site stays in Singapore until you confirm. Choose **Continue to Philippines** to open the original destination. Add `&lang=fil` to try the approved Filipino route. Withdraw the link and open it again from Singapore to test the fallback.
+
 ## Manual feature checklist
 
 To test a replenishment schedule, approve a synthetic product and terms at **Staff schedule rules**. Use **Existing customer** to place and pay for a single **Synthetic qualifying goods** delivery order. From its order page start a schedule and review the terms. Try pause, resume and skip. In the console select **Make next renewal due**, open **Your schedules**, review the current quote and delivery address, then create the renewal order. Simulate expiry to exercise recovery, then retry and settle a new order. Verify sponsor continuity and that payment advances the due date. This path requires the buyer to approve and pay for every renewal.
@@ -67,8 +92,6 @@ For paid tickets, open **Staff event ticket ledger** as the PH reviewer with MFA
 For checkout tax, open **Sandbox checkout tax** as the PH reviewer with MFA. Publish a fresh version and synthetic finance reference. Set `84000000-0000-4000-8000-000000000001,1000` to apply a test rate of 10% to **Synthetic qualifying goods**. Create a standard order as the buyer and verify **Included tax (test)** is ₱0.09 on the ₱1.00 total. Simulate payment, then find the order in **Billing documents** as the PH reviewer. The tax and policy version appear above the documents. An invoice or receipt must match the original tax and total. Withdraw the policy when finished. The existing order retains its tax while new quotes use the current policy.
 
 For courier tracking, create and pay for a synthetic delivery, then switch to the PH reviewer with MFA. In **Courier sandbox** reserve the selected shipment, simulate readiness and save a synthetic waybill. Download it from the staff order and verify the order buyer sees the tracking timeline. Try the delivery exception control. In the staff order, mark packing started. Return to the console and simulate **in transit**, then open the staff order and choose **Record sandbox dispatch**. Simulate **delivered** in the console and choose **Record sandbox delivery** on the staff order. The buyer sees the two milestones in **Delivery progress**. For provider acceptance, record the authorized market in `private.courier_test_markets` on the isolated database, configure the Ninja Van sandbox credentials and synthetic contacts, and verify waybill permissions on the SG sandbox. [Ninja Van API documentation](https://api-docs.ninjavan.co/)
-
-For Magazine routing, use **Magazine links** as PH staff to approve a code for the shop or a published approved product. Open the link signed out, add `?lang=fil` where enabled, and repeat in another market. Withdraw the link and verify shop fallback. The same browser route can be supplied to the Magazine app owner for device testing.
 
 For billing PDFs, use a synthetic PDF of at most 512 KiB and a simulated paid order. As the PH reviewer, open **Billing documents** with the order ID and attach the PDF with its exact total and approval reference. Switch to the buyer and download it from the order. A credit note requires the original approved document and a simulated settled refund. The reviewer can withdraw the attachment and any linked credit notes from the customer’s view.
 

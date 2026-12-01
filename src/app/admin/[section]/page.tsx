@@ -1,5 +1,5 @@
 import Link from "@/components/localized-link";
-import { resolveSupport } from "../actions";
+import { queueSupportCrmHandoff, resolveSupport } from "../actions";
 import { notFound } from "next/navigation";
 import { session } from "@/lib/data";
 import {
@@ -15,6 +15,30 @@ import { orderStatusLabels } from "@/lib/fulfilment";
 import { OrderFulfilmentAdmin } from "@/components/order-fulfilment-admin";
 import { z } from "zod";
 import { scheduleLabels, scheduleState } from "@/lib/content-schedule";
+import { StaffActionForm } from "@/components/staff-action-form";
+
+const crmHandoffStatus = z.record(
+  z.string(),
+  z.object({
+    status: z.enum([
+      "available",
+      "pending",
+      "processing",
+      "retry",
+      "acknowledged",
+      "failed",
+    ]),
+    attempts: z.number().int().nonnegative(),
+    reference: z.string().nullable(),
+  }),
+);
+const crmStatusLabels = {
+  pending: "Queued",
+  processing: "Awaiting acknowledgement",
+  retry: "Retry scheduled",
+  acknowledged: "Acknowledged",
+  failed: "Needs review",
+};
 export default async function AdminSection({
   params,
   searchParams,
@@ -333,26 +357,55 @@ export default async function AdminSection({
       .select("id,subject,message,status,market,created_at")
       .order("created_at", { ascending: false })
       .range((page - 1) * 30, page * 30 - 1);
+    const crmSandbox = process.env.RIWAY_MANUAL_SANDBOX === "1";
+    const crm =
+      crmSandbox && rows?.length
+        ? crmHandoffStatus.safeParse(
+            (
+              await client.rpc("staff_support_crm_handoffs", {
+                p_tickets: rows.map((row) => row.id),
+              })
+            ).data,
+          )
+        : null;
     return (
       <>
         <h1>Support requests</h1>
         <div className="stack">
-          {rows?.map((r) => (
-            <div className="panel" key={r.id}>
-              <h3>
-                {r.subject} · {r.market}
-              </h3>
-              <span className="status">{r.status}</span>
-              <p className="content-body">{r.message}</p>
-              {r.status !== "resolved" && (
-                <form action={resolveSupport.bind(null, r.id)}>
-                  <button className="button button-outline">
-                    Mark resolved
-                  </button>
-                </form>
-              )}
-            </div>
-          ))}
+          {rows?.map((r) => {
+            const handoff = crm?.success ? crm.data[r.id] : undefined;
+            return (
+              <div className="panel" key={r.id}>
+                <h3>
+                  {r.subject} · {r.market}
+                </h3>
+                <span className="status">{r.status}</span>
+                <p className="content-body">{r.message}</p>
+                {handoff && handoff.status !== "available" ? (
+                  <p>
+                    Sample CRM handoff · {crmStatusLabels[handoff.status]} ·{" "}
+                    {handoff.attempts}{" "}
+                    {handoff.attempts === 1 ? "attempt" : "attempts"}
+                    {handoff.reference && <> · {handoff.reference}</>}
+                  </p>
+                ) : handoff?.status === "available" ? (
+                  <StaffActionForm
+                    action={queueSupportCrmHandoff}
+                    submit="Queue sample CRM handoff"
+                  >
+                    <input type="hidden" name="ticket" value={r.id} />
+                  </StaffActionForm>
+                ) : null}
+                {r.status !== "resolved" && (
+                  <form action={resolveSupport.bind(null, r.id)}>
+                    <button className="button button-outline">
+                      Mark resolved
+                    </button>
+                  </form>
+                )}
+              </div>
+            );
+          })}
           {!rows?.length && (
             <p>No support requests in your authorized markets.</p>
           )}

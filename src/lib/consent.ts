@@ -7,7 +7,11 @@ export const consentMaxAgeSeconds = 180 * 24 * 60 * 60;
 export const consentVersion = 1;
 
 export type Consent = { analytics: boolean; marketing: boolean };
-export type AnalyticsConfig = { ga4: string | null; pixel: string | null };
+export type AnalyticsConfig = {
+  ga4: string | null;
+  pixel: string | null;
+  magazine?: boolean;
+};
 
 const ga4Pattern = /^G-[A-Z0-9]{4,20}$/;
 const pixelPattern = /^\d{6,20}$/;
@@ -20,11 +24,14 @@ export function analyticsConfig(
   return {
     ga4: ga4Pattern.test(ga4) ? ga4 : null,
     pixel: pixelPattern.test(pixel) ? pixel : null,
+    ...(env.NEXT_PUBLIC_MAGAZINE_ANALYTICS === "true"
+      ? { magazine: true }
+      : {}),
   };
 }
 
 export const measurementConfigured = (config: AnalyticsConfig) =>
-  !!(config.ga4 || config.pixel);
+  !!(config.ga4 || config.pixel || config.magazine);
 
 /** "v1.a1.m0" style value; anything else (or an old version) means no choice yet. */
 export function parseConsent(value: string | undefined | null): Consent | null {
@@ -43,6 +50,18 @@ export function readConsentCookie(cookieHeader: string): Consent | null {
     if (name === consentCookie) return parseConsent(rest.join("="));
   }
   return null;
+}
+
+export function allowsMagazineAttribution(headers: Headers) {
+  const destination = headers.get("sec-fetch-dest");
+  return (
+    readConsentCookie(headers.get("cookie") ?? "")?.analytics === true &&
+    (!destination || destination === "document") &&
+    !headers.has("next-router-prefetch") &&
+    !/prefetch|prerender/i.test(
+      (headers.get("purpose") ?? "") + " " + (headers.get("sec-purpose") ?? ""),
+    )
+  );
 }
 
 export function consentCookieString(consent: Consent, secure: boolean) {

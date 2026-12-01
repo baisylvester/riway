@@ -8,6 +8,14 @@ Apply the assistant source migration before enabling the hosted feature. Configu
 
 To accept opt-in voice uploads, also configure `AI_TRANSCRIPTION_MODEL` and `AI_VOICE_ENABLED=true` after approving audio processing and retention. Check WebM and MP4 recording, permission refusal, transcript review, consent withdrawal and on-device voice playback with the supported physical devices. An already received recording is subject to the provider's retention controls. Disable voice with `AI_VOICE_ENABLED=false` or provider selection with `AI_ASSISTANT_PROVIDER=disabled` to roll back external calls. Owner order lookup and the support form remain available. [OpenAI transcription formats](https://developers.openai.com/api/docs/guides/speech-to-text)
 
+## Email delivery and Magazine attribution
+
+Apply the messaging and attribution migration before deploying the updated notification worker. In the designated Resend account, register `/api/webhooks/resend` on the isolated HTTPS environment. Subscribe to delivered, delivery delayed, bounced, complained, suppressed, and failed events. Provision `RESEND_WEBHOOK_SECRET` as a server-only secret. Use distinct endpoint secrets and isolated data for test and live. Verify a message with an allowlisted test recipient, then check its market in **Integration monitoring**. Provider acceptance is tracked separately from delivery. [Resend webhook verification](https://resend.com/docs/webhooks/verify-webhooks-requests)
+
+A verified hard bounce, complaint, or provider suppression blocks optional reorder and renewal email to the same address in that delivery mode. Current account consent checks remain in place. The callback only retains the provider message ID, callback ID, outcome, mode, and event time. Previously accepted jobs without a recorded delivery mode stay outside the new report.
+
+To enable first-party Magazine attribution on an approved environment, set `NEXT_PUBLIC_MAGAZINE_ANALYTICS=true` for both the build and runtime and configure the server database key. Visitors can opt into analytics and withdraw that choice through **Cookie settings**. Confirm the published cookie notice describes the aggregate counts. Staff see 30-day counts for approved links. Each total includes opted-in redirects across browsers and apps. Test the approved URLs in the Magazine app on iOS and Android before sign-off.
+
 ## RIWAY membership and volume reconciliation
 
 The website can now review an existing member ID separately from a qualifying purchase. A customer in an enabled market requests verification at `/account/membership/verify` and receives a short-lived code. A market administrator or compliance reviewer records the code through the approved RIWAY identity process in `/admin/memberships/verify`. The database checks identity collisions and any existing website introduction against the confirmed RIWAY sponsor. The resulting identity evidence carries no member price or role entitlement.

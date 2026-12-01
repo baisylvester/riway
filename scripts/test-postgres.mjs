@@ -156,6 +156,7 @@ try {
     "reorder_reminders.sql",
     "replenishment.sql",
     "checkout_collection.sql",
+    "test_checkout_tax_courier.sql",
     "bonus_campaigns.sql",
     "returns_refunds.sql",
     "locale_content.sql",

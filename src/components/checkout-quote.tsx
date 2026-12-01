@@ -68,6 +68,12 @@ export function CheckoutQuote({ quote }: { quote: CommerceQuote }) {
           <span>−{money(quote.discountMinor, quote.currency)}</span>
         </div>
       )}
+      {quote.tax && (
+        <div className="order-row">
+          <span>{t("checkoutTestTaxIncluded")}</span>
+          <span>{money(quote.tax.taxMinor, quote.currency)}</span>
+        </div>
+      )}
       <p className="price">
         {t("checkoutTotal", {
           amount: money(quote.totalMinor, quote.currency),

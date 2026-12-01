@@ -11,6 +11,7 @@ import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { createManualSandbox } from "./manual-sandbox.mjs";
 import {
+  loopbackPort,
   onlineSandboxSettings,
   startOnlineGateway,
 } from "./online-sandbox-gateway.mjs";
@@ -19,10 +20,16 @@ const online = process.argv.includes("--online")
   ? onlineSandboxSettings()
   : null;
 const manual = online || process.argv.includes("--manual");
-const appPort = online?.appPort ?? 4174;
-const fixturePort = online?.fixturePort ?? 4682;
+const appPort =
+  online?.appPort ?? loopbackPort(process.env, "RIWAY_SANDBOX_APP_PORT", 4174);
+const fixturePort =
+  online?.fixturePort ??
+  loopbackPort(process.env, "RIWAY_SANDBOX_FIXTURE_PORT", 4682);
+if (appPort === fixturePort)
+  throw new Error("Choose distinct app and fixture ports.");
 const fixtureHost = `127.0.0.1:${fixturePort}`;
 const fixtureOrigin = `http://${fixtureHost}`;
+const appOrigin = `http://127.0.0.1:${appPort}`;
 if (!manual && process.env.RIWAY_DISPOSABLE_BROWSER !== "1")
   throw new Error(
     "Set RIWAY_DISPOSABLE_BROWSER=1 to start the isolated fixture.",
@@ -203,7 +210,11 @@ if (manual)
     [users.manualSgStaff],
   );
 const manualSandbox = manual
-  ? await createManualSandbox(pg, users, online?.origin)
+  ? await createManualSandbox(pg, users, {
+      appOrigin,
+      fixtureOrigin,
+      onlineOrigin: online?.origin,
+    })
   : null;
 const tables = new Set([
   "markets",
@@ -638,7 +649,6 @@ await new Promise((resolve, reject) => {
 });
 const gateway = online ? await startOnlineGateway(online) : null;
 const next = resolve(root, "node_modules/next/dist/bin/next");
-const appOrigin = `http://127.0.0.1:${appPort}`;
 const site = online?.origin ?? appOrigin;
 const authUrl = online ? site + "/fixture-service" : fixtureOrigin;
 const childOptions = {

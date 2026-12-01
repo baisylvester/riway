@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-const consoleUrl = "http://127.0.0.1:4682/fixture/manual";
+const consoleUrl = `http://127.0.0.1:${process.env.RIWAY_SANDBOX_FIXTURE_PORT || "4682"}/fixture/manual`;
 
 test("a Singapore sandbox buyer sees PayNow processing, settlement and expiry", async ({
   page,
@@ -202,7 +202,7 @@ test("existing RIWAY member review matches the owner code and verified sponsor",
   ).toBeVisible();
 });
 
-test("courier sandbox shows owner tracking and private waybills", async ({
+test("sandbox tax and courier milestones are visible on the buyer order", async ({
   page,
 }, testInfo) => {
   test.skip(
@@ -215,7 +215,37 @@ test("courier sandbox shows owner tracking and private waybills", async ({
     await page.getByRole("button", { name, exact: true }).click();
     await page.goto(consoleUrl);
   }
+  const taxPath = "/admin/billing/tax?market=PH";
+  const taxVersion = `browser-tax-${Date.now()}`;
+  await signIn("PH reviewer with MFA");
+  await page.goto(taxPath);
+  await page
+    .getByRole("textbox", { name: "New policy version" })
+    .fill(taxVersion);
+  await page.getByLabel("Finance approval reference").fill("SYNTHETIC-BROWSER");
+  await page
+    .getByLabel(/Product UUID and rate/)
+    .fill("84000000-0000-4000-8000-000000000001,1000");
+  await page
+    .getByLabel("I verified these rates for an isolated checkout test.")
+    .check();
+  await page
+    .getByRole("button", { name: "Publish sandbox tax policy" })
+    .click();
+  await expect(
+    page.getByText(taxVersion, { exact: true }).filter({ visible: true }),
+  ).toBeVisible();
   await signIn("Existing customer");
+  await page.goto("/shop/synthetic-qualifier-desktop");
+  await page.getByRole("button", { name: "Add to bag for review" }).click();
+  await page.goto("/checkout");
+  await page.getByRole("button", { name: "Review current total" }).click();
+  await expect(
+    page
+      .getByText("Included tax (test)", { exact: true })
+      .filter({ visible: true }),
+  ).toBeVisible();
+  await page.goto(consoleUrl);
   await page.locator('select[name="product"]').selectOption("standard");
   await page.getByLabel("Accept synthetic Terms of Sale").check();
   await page.getByRole("button", { name: "Create pending order" }).click();
@@ -227,6 +257,23 @@ test("courier sandbox shows owner tracking and private waybills", async ({
   await page.getByRole("button", { name: "Simulate payment" }).click();
   await expect(status).toContainText(": paid.");
   await signIn("PH reviewer with MFA");
+  await page.goto(taxPath);
+  await page
+    .getByRole("checkbox", { name: "I confirm withdrawal for new orders." })
+    .check();
+  await page
+    .getByRole("button", { name: "Withdraw sandbox tax policy" })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Withdraw sandbox tax policy" }),
+  ).toHaveCount(0);
+  await page.goto(`/admin/billing?order=${order}`);
+  await expect(
+    page
+      .getByText(new RegExp(`Included tax \\(test\\).*0\\.09.*${taxVersion}`))
+      .filter({ visible: true }),
+  ).toBeVisible();
+  await page.goto(consoleUrl);
   async function carrierAction(name: string, message: string) {
     await page.getByLabel("Courier order").selectOption(order!);
     await page.getByRole("button", { name, exact: true }).click();
@@ -247,6 +294,9 @@ test("courier sandbox shows owner tracking and private waybills", async ({
     "delivery_exception: recorded.",
   );
   await page.goto(`/admin/orders?order=${order}`);
+  await expect(
+    page.getByRole("button", { name: "Record sandbox dispatch" }),
+  ).toHaveCount(0);
   const waybill = await page
     .getByRole("link", { name: "Download the sandbox waybill" })
     .getAttribute("href");
@@ -264,7 +314,55 @@ test("courier sandbox shows owner tracking and private waybills", async ({
   await expect(
     page.getByText(/Tracking reference NINJA/).filter({ visible: true }),
   ).toBeVisible();
+  await expect(
+    page.getByText(/Included tax \(test\).*0\.09/).filter({ visible: true }),
+  ).toBeVisible();
   expect((await page.request.get(waybill!)).status()).toBe(404);
+  await signIn("PH reviewer with MFA");
+  const orderPath = `/admin/orders?order=${order}`;
+  await page.goto(orderPath);
+  await page
+    .getByRole("checkbox", {
+      name: "This update is shown to the customer and cannot be undone here.",
+    })
+    .check();
+  await page.getByRole("button", { name: "Mark as packing started" }).click();
+  await expect(
+    page.getByRole("region", { name: "Delivery progress" }),
+  ).toContainText("Being packed");
+  await page.goto(consoleUrl);
+  await carrierAction("Simulate carrier in transit", "in_transit: recorded.");
+  await page.goto(orderPath);
+  await page
+    .getByRole("checkbox", {
+      name: "I reviewed the carrier event for this test order.",
+    })
+    .check();
+  await page.getByRole("button", { name: "Record sandbox dispatch" }).click();
+  await expect(
+    page.getByRole("region", { name: "Delivery progress" }),
+  ).toContainText("Dispatched");
+  await page.goto(consoleUrl);
+  await carrierAction("Simulate carrier delivered", "delivered: recorded.");
+  await page.goto(orderPath);
+  await page
+    .getByRole("checkbox", {
+      name: "I reviewed the carrier event for this test order.",
+    })
+    .check();
+  await page.getByRole("button", { name: "Record sandbox delivery" }).click();
+  await expect(
+    page.getByRole("region", { name: "Delivery progress" }),
+  ).toContainText("Verified sandbox carrier delivery.");
+  await signIn("Existing customer");
+  await page.goto(`/account/orders/${order}`);
+  const deliveryProgress = page.getByRole("region", {
+    name: "Delivery progress",
+  });
+  await expect(deliveryProgress).toContainText("Delivered");
+  await expect(deliveryProgress).toContainText(
+    "Verified sandbox carrier dispatch.",
+  );
 });
 
 test("paid event sandbox holds capacity, confirms once, and reconciles refunds", async ({

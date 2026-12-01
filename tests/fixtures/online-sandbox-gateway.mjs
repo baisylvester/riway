@@ -12,7 +12,7 @@ const fixtureAuthPaths = new Set([
 ]);
 const digest = (value) => createHash("sha256").update(value).digest();
 
-function loopbackPort(env, key, fallback) {
+export function loopbackPort(env, key, fallback) {
   const raw = env[key] ?? String(fallback);
   const port = Number(raw);
   if (!/^\d{4,5}$/.test(raw) || port < 1024 || port > 65535)

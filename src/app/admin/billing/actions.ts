@@ -17,6 +17,8 @@ function billingProblem(code?: string) {
     return "A document with this number or purpose is already recorded. Check the current documents before retrying.";
   if (code === "BIL01")
     return "Check the original sale document and prior credit notes. Their tax and net amounts limit what can be credited.";
+  if (code === "BIL02")
+    return "The invoice or receipt tax must match the test tax amount frozen at checkout.";
   if (code === "22023")
     return "Check the document date, payment mode, amounts and selected original payment or refund.";
   return "The update could not be confirmed. Reload and check the current documents before retrying.";

@@ -1,4 +1,7 @@
-import { manageCourierTestShipment } from "@/app/admin/courier-test-actions";
+import {
+  manageCourierTestShipment,
+  reconcileCourierTestShipment,
+} from "@/app/admin/courier-test-actions";
 import { StaffActionForm } from "@/components/staff-action-form";
 import { session } from "@/lib/data";
 import type { Market } from "@/lib/domain";
@@ -61,6 +64,28 @@ export async function CourierTestShipment({
             </li>
           ))}
         </ol>
+      )}
+      {staff && state.reconciliation && (
+        <StaffActionForm
+          action={reconcileCourierTestShipment}
+          submit={
+            state.reconciliation.step === "shipped"
+              ? "Record sandbox dispatch"
+              : "Record sandbox delivery"
+          }
+        >
+          <input name="order" type="hidden" value={order} />
+          <input name="step" type="hidden" value={state.reconciliation.step} />
+          <input
+            name="seenAt"
+            type="hidden"
+            value={state.reconciliation.seenAt}
+          />
+          <label className="check">
+            <input name="confirmed" type="checkbox" required /> I reviewed the
+            carrier event for this test order.
+          </label>
+        </StaffActionForm>
       )}
       {canOperate && state.canBook && !state.trackingId && (
         <StaffActionForm

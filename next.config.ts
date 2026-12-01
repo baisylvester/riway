@@ -30,8 +30,11 @@ const measurement = measurementCspOrigins(analyticsConfig(process.env));
 const manualAuthOrigin =
   process.env.RIWAY_MANUAL_SANDBOX === "1" &&
   process.env.CLOUDFLARE_BUILD !== "1" &&
-  process.env.NEXT_PUBLIC_SUPABASE_URL === "http://127.0.0.1:4682"
-    ? " http://127.0.0.1:4682"
+  supabase &&
+  /^http:\/\/127\.0\.0\.1:\d{4,5}$/.test(supabase) &&
+  supabase ===
+    `http://127.0.0.1:${process.env.RIWAY_SANDBOX_FIXTURE_PORT ?? "4682"}`
+    ? ` ${supabase}`
     : "";
 const policy = [
   "default-src 'self'",

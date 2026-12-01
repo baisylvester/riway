@@ -453,8 +453,8 @@
     "id": "P11",
     "proposal_section": "5.4",
     "requirement": "Market tax snapshots, legal numbering, receipts/invoices",
-    "implementation_evidence": "Scoped staff attach externally issued PDFs to exact verified orders, with immutable totals, tax metadata, receipt/invoice numbering as issued, private owner download, and approval audit.",
-    "remaining_work_dependencies": "Approved issuer/numbering/tax rules and an issuance integration, checkout tax snapshots/calculation, sandbox real-document acceptance and regulatory sign-off.",
+    "implementation_evidence": "Versioned sandbox policies calculate included tax per discounted basket line. Checkout freezes the reviewed tax and rejects live payment attempts for those orders. Scoped staff attach privately downloadable PDFs with matching tax.",
+    "remaining_work_dependencies": "Approved PH/SG/MY tax treatment and rounding, finance issuer and numbering rules, electronic issuance integration, and provider-backed document acceptance.",
     "acceptance_criteria": "Immutable tax snapshot, lawful sequential documents and download",
     "status": "partial",
     "gap_category": "policy/code"
@@ -553,8 +553,8 @@
     "id": "F04",
     "proposal_section": "5.6",
     "requirement": "Courier quote, shipment, labels and verified tracking",
-    "implementation_evidence": "Ninja Van test adapter for SG sandbox booking, exact tracking binding, signed events, cancellation and single-use private waybills. Courier test records are stored in a separate ledger.",
-    "remaining_work_dependencies": "Authorize test shipper and waybill permissions, PH/SG/MY rate tables and merchant validation. The published Tariff API is Indonesia-only.",
+    "implementation_evidence": "Ninja Van sandbox booking, signed events, cancellation and private waybills. Staff can reconcile exact in-transit and delivered events to eligible test orders.",
+    "remaining_work_dependencies": "Authorized test shipper and waybill access, contracted PH/SG/MY rates and quote integration, and carrier acceptance. The published Tariff API is Indonesia-only.",
     "acceptance_criteria": "Sandbox rate/label/tracking/exception/reconciliation",
     "status": "partial",
     "gap_category": "provider/policy/acceptance"
@@ -563,8 +563,8 @@
     "id": "F05",
     "proposal_section": "5.6",
     "requirement": "Customer tracking and collection journeys",
-    "implementation_evidence": "Frozen collection instructions and staff timeline. Sandbox carrier tracking and exceptions appear only to the order owner and authorized staff.",
-    "remaining_work_dependencies": "Approved centres, regional tracking and delivery acceptance and production operating rules",
+    "implementation_evidence": "Frozen collection instructions and a private buyer timeline. Scoped staff can record verified sandbox dispatch and delivery while exceptions remain visible as carrier status.",
+    "remaining_work_dependencies": "Approved service centres, live tracking and exception procedures, and regional delivery acceptance.",
     "acceptance_criteria": "Customer sees accurate status/collection instructions",
     "status": "partial",
     "gap_category": "code/provider/content/acceptance"

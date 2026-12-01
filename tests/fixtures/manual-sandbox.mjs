@@ -87,9 +87,13 @@ function activeIdentity(req, identities, cookie) {
   }
 }
 
-export async function createManualSandbox(pg, users, onlineOrigin) {
-  const app = onlineOrigin || "http://127.0.0.1:4174";
-  const fixture = onlineOrigin || "http://127.0.0.1:4682";
+export async function createManualSandbox(
+  pg,
+  users,
+  { appOrigin, fixtureOrigin, onlineOrigin },
+) {
+  const app = onlineOrigin || appOrigin;
+  const fixture = onlineOrigin || fixtureOrigin;
   const cookie = `sb-${new URL(fixture).hostname.split(".")[0]}-auth-token`;
   const secure = onlineOrigin ? "; Secure" : "";
   const links = (entries) =>
@@ -225,6 +229,9 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
   await pg.exec("insert into private.test_event_ticket_runtime default values");
   await pg.exec(
     "insert into private.courier_test_markets values('PH','SYNTHETIC-COURIER-TEST')",
+  );
+  await pg.exec(
+    "insert into private.test_checkout_tax_markets values('PH','SYNTHETIC-TAX-TEST')",
   );
 
   async function simulateCourier(form, identity, action) {
@@ -975,6 +982,7 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
         .join("")}</select></label>
         ${button("courier:book", "Reserve synthetic courier shipment")} ${button("courier:ready", "Simulate carrier ready for pickup")}
         ${button("courier:waybill", "Save synthetic courier waybill")} ${button("courier:delivery_exception", "Simulate delivery exception")}
+        ${button("courier:in_transit", "Simulate carrier in transit")} ${button("courier:delivered", "Simulate carrier delivered")}
         ${button("courier:cancelled", "Simulate carrier cancellation")}`)}
       </section>
       <section><h2>Provider outcomes</h2><p>${links([
@@ -987,6 +995,7 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
         ],
         ["Returns", "/admin/returns"],
         ["Billing documents", "/admin/billing"],
+        ["Sandbox checkout tax", "/admin/billing/tax?market=PH"],
         ["Privacy case review", "/admin/privacy"],
         ["Integration monitoring", "/admin/monitoring"],
         ["Sales reports", "/admin/reports"],
@@ -1111,6 +1120,8 @@ export async function createManualSandbox(pg, users, onlineOrigin) {
           "ready",
           "waybill",
           "delivery_exception",
+          "in_transit",
+          "delivered",
           "cancelled",
         ].includes(option)
       )

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { membershipQualificationSchema } from "./membership";
 import { bonusItemsSchema } from "./bonus-campaigns";
+import { testTaxSnapshot } from "./test-checkout-tax";
 import {
   checkoutFulfilmentSchema,
   fulfilmentSnapshotSchema,
@@ -35,6 +36,7 @@ const minor = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 export const commerceQuoteSchema = z
   .object({
     fulfilment: fulfilmentSnapshotSchema.optional(),
+    tax: testTaxSnapshot.optional(),
     bonusItems: bonusItemsSchema.optional(),
     refundPolicy: z
       .object({
@@ -101,7 +103,19 @@ export const commerceQuoteSchema = z
           item.packageOfferId === quote.membership!.packageOfferId &&
           item.quantity >= quote.membership!.minimumQuantity,
       );
-    if (invalid || invalidMembership)
+    const invalidTax =
+      quote.tax &&
+      (quote.tax.currency !== quote.currency ||
+        quote.tax.lines.length !== quote.items.length ||
+        quote.tax.lines.some(
+          (line) =>
+            !quote.items.some(
+              (item) =>
+                item.productId === line.productId &&
+                item.netMinor === line.taxableGrossMinor,
+            ),
+        ));
+    if (invalid || invalidMembership || invalidTax)
       ctx.addIssue({
         code: "custom",
         message: "The quote amounts could not be verified.",

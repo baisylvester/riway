@@ -585,6 +585,12 @@ const copy = {
     "Kaedah pembayaran",
     "支付方式",
   ],
+  checkoutTestTaxIncluded: [
+    "Included tax (test)",
+    "Kasamang buwis (pagsubok)",
+    "Cukai termasuk (ujian)",
+    "已含税额（测试）",
+  ],
   paymentStripe: [
     "Card via Stripe",
     "Card sa pamamagitan ng Stripe",

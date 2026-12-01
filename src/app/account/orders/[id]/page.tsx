@@ -20,6 +20,8 @@ import { TrackPurchase } from "@/components/commerce-tracking";
 import { fulfilmentSnapshotSchema } from "@/lib/checkout-fulfilment";
 import { billingDocumentList, billingPageIndex } from "@/lib/billing-documents";
 import { BillingDocuments } from "@/components/billing-documents";
+import { testTaxSnapshot } from "@/lib/test-checkout-tax";
+import { Ui } from "@/components/locale-provider";
 export const metadata = { title: "Order details" };
 export default async function Order({
   params,
@@ -40,6 +42,7 @@ export default async function Order({
     .eq("user_id", user.id)
     .maybeSingle();
   if (!o) notFound();
+  const tax = testTaxSnapshot.safeParse(o.checkout_tax_snapshot);
   const paidOrRefunded = ["paid", "refunded"].includes(o.payment_status);
   const documents = paidOrRefunded
     ? await client.rpc("order_billing_documents", {
@@ -158,6 +161,12 @@ export default async function Order({
         </p>
       )}
       <p className="price">Total {money(o.total_minor, o.currency)}</p>
+      {tax.success && (
+        <p>
+          <Ui id="checkoutTestTaxIncluded" />{" "}
+          {money(tax.data.taxMinor, tax.data.currency)}
+        </p>
+      )}
       {billing.success && (
         <BillingDocuments list={billing.data} href={`/account/orders/${id}`} />
       )}

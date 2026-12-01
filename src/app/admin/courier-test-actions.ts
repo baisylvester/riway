@@ -11,6 +11,46 @@ import {
 
 type Result = { message: string; ok?: boolean };
 
+export async function reconcileCourierTestShipment(
+  _: Result,
+  form: FormData,
+): Promise<Result> {
+  const access = await staffAccess();
+  if (!access.allowed || !access.mfa)
+    return { message: "Staff verification required." };
+  const input = z
+    .object({
+      order: z.uuid(),
+      step: z.enum(["shipped", "delivered"]),
+      seenAt: z.iso.datetime({ offset: true }),
+      confirmed: z.literal("on"),
+    })
+    .safeParse(Object.fromEntries(form));
+  if (!input.success)
+    return {
+      message:
+        "Review the verified carrier event and confirm the test order update.",
+    };
+  const { order, step, seenAt } = input.data;
+  const { client } = await session();
+  const result = await client.rpc("apply_test_carrier_reconciliation", {
+    p_order: order,
+    p_step: step,
+    p_seen_at: seenAt,
+  });
+  if (result.error || result.data !== true)
+    return {
+      message:
+        "The test order or carrier state changed. Refresh the order and review the latest event.",
+    };
+  revalidatePath("/admin/orders");
+  revalidatePath(`/account/orders/${order}`);
+  return {
+    ok: true,
+    message: "Verified sandbox milestone recorded on the order.",
+  };
+}
+
 export async function manageCourierTestShipment(
   _: Result,
   form: FormData,

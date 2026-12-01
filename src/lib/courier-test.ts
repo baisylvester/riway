@@ -23,6 +23,13 @@ export const staffCourierAccess = z.object({
   canBook: z.boolean(),
 });
 export const courierTrackingView = z.object({
+  reconciliation: z
+    .object({
+      step: z.enum(["shipped", "delivered"]),
+      seenAt: z.iso.datetime({ offset: true }),
+    })
+    .nullable()
+    .optional(),
   exists: z.boolean(),
   canBook: z.boolean(),
   trackingId: courierTracking.nullable(),

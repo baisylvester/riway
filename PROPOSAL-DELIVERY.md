@@ -1,5 +1,11 @@
 # RIWAY proposal implementation evidence
 
+## Commerce and fulfillment sandbox · 1 December 2026
+
+Market-scoped staff can publish test policies for included checkout tax. The reviewed amount stays with the order if the policy changes or is withdrawn. Staff billing uses the original tax to validate test invoices and receipts. Operations staff can also record verified sandbox carrier dispatch and delivery on the buyer's order timeline.
+
+The production Webpack build, TypeScript check, 736 unit tests, 36 PostgreSQL suites across 62 migrations and eight browser scenarios passed locally. Browser coverage verified the checkout quote, staff billing, buyer order, private waybill and reconciled delivery with synthetic data. The [manual sandbox](MANUAL-SANDBOX.md#manual-feature-checklist) describes the workflow. The [proposal matrix](PROPOSAL-MATRIX.md) records the remaining provider and market requirements.
+
 ## Commerce integration — 30 November 2026
 
 Singapore PayNow is available to approved SGD orders through a dedicated Stripe test configuration. Checkout persists the selected method before opening a provider session. Settlement checks Stripe's canonical session and succeeded PayNow intent. The buyer order and market-scoped staff payment table identify PayNow test attempts. Credit-note publication now enforces the original issuer's tax and net limits across cumulative settled refunds, including when notes refer to different original documents for the same sale.

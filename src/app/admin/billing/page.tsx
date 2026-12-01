@@ -9,6 +9,7 @@ import {
 } from "@/lib/billing-documents";
 import { session } from "@/lib/data";
 import { money } from "@/lib/domain";
+import { testTaxSnapshot } from "@/lib/test-checkout-tax";
 import { recordBillingDocument } from "./actions";
 
 export const metadata = { title: "Billing documents" };
@@ -68,19 +69,24 @@ export default async function BillingPage({
   const query = await searchParams;
   const order = z.uuid().safeParse(query.order);
   const { client } = await session();
-  const context = order.success
-    ? await client.rpc("order_billing_documents", {
-        p_order: order.data,
-        p_staff: true,
-        p_page: billingPageIndex(query.documents),
-      })
-    : null;
+  const [context, taxContext] = order.success
+    ? await Promise.all([
+        client.rpc("order_billing_documents", {
+          p_order: order.data,
+          p_staff: true,
+          p_page: billingPageIndex(query.documents),
+        }),
+        client.rpc("staff_order_checkout_tax", { p_order: order.data }),
+      ])
+    : [null, null];
   const list = staffBillingDocuments.safeParse(context?.data);
+  const tax = testTaxSnapshot.safeParse(taxContext?.data);
   const paid = list.success && list.data.paymentLivemode !== null;
   const mode = list.success && list.data.paymentLivemode ? "live" : "test";
   return (
     <div className="stack">
       <h1>Billing documents</h1>
+      <Link href="/admin/billing/tax">Manage sandbox tax policies</Link>
       <p>
         Attach invoices, receipts, and credit notes already issued through the
         approved finance process. PDFs up to 512 KiB become available privately
@@ -111,6 +117,12 @@ export default async function BillingPage({
             {money(list.data.totalMinor, list.data.currency)}
             {paid && (mode === "live" ? " · Live payment" : " · Test payment")}
           </p>
+          {tax.success && !taxContext?.error && (
+            <p>
+              Included tax (test) {money(tax.data.taxMinor, tax.data.currency)}{" "}
+              · Policy {tax.data.version}
+            </p>
+          )}
           <BillingDocuments
             list={list.data}
             href={`/admin/billing?order=${order.data}`}

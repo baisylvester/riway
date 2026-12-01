@@ -9,6 +9,7 @@ import {
 } from "@/app/admin/actions";
 import { markets, type Product } from "@/lib/domain";
 import { isoToUtcInput } from "@/lib/content-schedule";
+import { isLocale, localeNames, locales } from "@/lib/locales";
 export function ProductForm({ product }: { product?: Product }) {
   const [s, a, p] = useActionState(saveProduct, { message: "" });
   return (
@@ -133,6 +134,7 @@ interface Entry {
   body: string;
   status: string;
   market: string | null;
+  locale?: string | null;
   location: string | null;
   starts_at: string | null;
   image_url?: string | null;
@@ -200,6 +202,18 @@ export function ContentForm({
             ))}
           </select>
         </label>
+        {(!entry?.locale || isLocale(entry.locale)) && (
+          <label>
+            Content language
+            <select name="locale" defaultValue={entry?.locale ?? "en"}>
+              {locales.map((locale) => (
+                <option key={locale} value={locale}>
+                  {localeNames[locale]}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label>
           Status
           <select name="status" defaultValue={entry?.status ?? "draft"}>

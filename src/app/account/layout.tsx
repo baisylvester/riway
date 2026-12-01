@@ -48,11 +48,18 @@ export default async function AccountLayout({
       </div>
       <p className="small muted">{user.email}</p>
       <nav className="tab-links" aria-label={ui(locale, "accountNavigation")}>
-        {Object.entries(accountLinks).map(([href, key]) => (
-          <Link href={href} key={href}>
-            <Ui id={key} />
-          </Link>
-        ))}
+        {Object.entries(accountLinks).map(([href, key]) =>
+          // Microphone permissions are set on the loaded document.
+          href === "/account/assistant" ? (
+            <a href={localizedHref(href, locale)} key={href}>
+              <Ui id={key} />
+            </a>
+          ) : (
+            <Link href={href} key={href}>
+              <Ui id={key} />
+            </Link>
+          ),
+        )}
       </nav>
       <PendingReferral />
       {children}

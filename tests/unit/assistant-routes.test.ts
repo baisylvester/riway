@@ -4,13 +4,21 @@ const f = vi.hoisted(() => ({
   choose: vi.fn(),
   config: vi.fn(),
   market: vi.fn(),
+  catalogue: vi.fn(),
+  transcribe: vi.fn(),
 }));
-vi.mock("@/lib/data", () => ({ session: f.session, currentMarket: f.market }));
+vi.mock("@/lib/data", () => ({
+  session: f.session,
+  currentMarket: f.market,
+  catalogue: f.catalogue,
+}));
 vi.mock("@/services/approved-content-assistant", () => ({
   chooseApprovedSources: f.choose,
   assistantConfiguration: f.config,
+  transcribeAssistantAudio: f.transcribe,
 }));
 import { POST } from "@/app/api/assistant/route";
+import { POST as voice } from "@/app/api/assistant/voice/route";
 import { GET as exportData } from "@/app/api/account/export/route";
 const id = "70000000-0000-4000-8000-000000000001";
 const user = "70000000-0000-4000-8000-000000000002";
@@ -26,6 +34,7 @@ let query: {
   maybeSingle: ReturnType<typeof vi.fn>;
 };
 let rpc: ReturnType<typeof vi.fn>;
+let result: { data?: unknown; error: unknown };
 beforeEach(() => {
   vi.clearAllMocks();
   query = {
@@ -36,7 +45,10 @@ beforeEach(() => {
       error: null,
     }),
   };
-  rpc = vi.fn().mockResolvedValue({ data: [], error: null });
+  result = { data: [], error: null };
+  rpc = vi.fn(() =>
+    Object.assign(Promise.resolve(result), { abortSignal: async () => result }),
+  );
   f.session.mockResolvedValue({
     user: { id: user },
     client: { from: vi.fn(() => query), rpc },
@@ -45,6 +57,69 @@ beforeEach(() => {
   f.market.mockResolvedValue("PH");
 });
 describe("assistant HTTP authorization", () => {
+  it("prepares only a uniquely matched, approved market item without calling a provider", async () => {
+    const product = {
+      id,
+      name: "Synthetic qualifying goods",
+      slug: "synthetic-qualifying-goods",
+      status: "published",
+    };
+    const offer = {
+      product_id: id,
+      market: "PH",
+      currency: "PHP",
+      retail_minor: 100,
+      regulatory_approved: true,
+      approval_reference: "TEST",
+      max_quantity: 3,
+    };
+    f.catalogue.mockResolvedValue({ products: [product], offers: [offer] });
+    f.config.mockReturnValue({ enabled: false });
+    const ask = async (question: string) =>
+      (await POST(req({ mode: "knowledge", consent: true, question }))).json();
+    expect(
+      (
+        await ask(
+          "Add one Synthetic qualifying goods to my bag and take me to checkout.",
+        )
+      ).shopping,
+    ).toEqual({
+      kind: "add",
+      productId: id,
+      quantity: 1,
+      name: product.name,
+      limit: 3,
+      checkout: true,
+    });
+    expect(
+      (await ask("add two of synthetic-qualifying-goods to my cart")).shopping,
+    ).toMatchObject({
+      kind: "add",
+      quantity: 2,
+      checkout: false,
+    });
+    expect((await ask("Checkout")).shopping).toEqual({ kind: "checkout" });
+    expect(
+      (await ask("Order 4 Synthetic qualifying goods")).shopping,
+    ).toBeUndefined();
+    expect((await ask("Order Synthetic qualifying")).shopping).toBeUndefined();
+    f.catalogue.mockResolvedValue({
+      products: [product, { ...product, id: user }],
+      offers: [offer],
+    });
+    expect(
+      (await ask("Order Synthetic qualifying goods")).shopping,
+    ).toBeUndefined();
+    f.catalogue.mockResolvedValue({
+      products: [product],
+      offers: [{ ...offer, market: "MY" }],
+    });
+    expect(
+      (await ask("Order Synthetic qualifying goods")).shopping,
+    ).toBeUndefined();
+    expect(f.choose).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
+  });
   it("requires same origin, bounded input, consent and authentication", async () => {
     expect(
       (await POST(req({ mode: "order", orderId: id }, "https://evil.invalid")))
@@ -57,12 +132,65 @@ describe("assistant HTTP authorization", () => {
     expect(
       (
         await POST(
-          req({ mode: "knowledge", question: "a".repeat(2500), consent: true }),
+          req({ mode: "knowledge", question: "a".repeat(5000), consent: true }),
         )
       ).status,
     ).toBe(413);
     f.session.mockResolvedValue({ user: null });
     expect((await POST(req({ mode: "order", orderId: id }))).status).toBe(401);
+  });
+  it("uses the local corpus without a provider call and refuses false citation URLs", async () => {
+    f.config.mockReturnValue({ enabled: false, sandbox: true });
+    result.data = [
+      {
+        id,
+        title: "Synthetic package label",
+        text: "Packaging facts for testing.",
+        url: `/reference/${id}`,
+        approvedAt: "2026-12-01",
+        locale: "en",
+      },
+    ];
+    const query = {
+      mode: "knowledge",
+      question: "package label",
+      consent: true,
+    };
+    const answer = await (await POST(req(query))).json();
+    expect(answer.message).toContain("synthetic sandbox");
+    expect(answer.sources[0].url).toBe(`/reference/${id}`);
+    expect(f.choose).not.toHaveBeenCalled();
+    result.data = [
+      { ...(result.data as object[])[0], url: "//example.invalid" },
+    ];
+    expect((await POST(req(query))).status).toBe(503);
+  });
+  it("supports MP4 audio uploads and refuses unconsented or mismatched recordings", async () => {
+    f.config.mockReturnValue({ enabled: true, voice: true });
+    f.transcribe.mockResolvedValue("Synthetic transcript");
+    const bytes = new Uint8Array([
+      0, 0, 0, 16, 102, 116, 121, 112, 109, 112, 52, 50, 0, 0, 0, 0,
+    ]);
+    const recording = (type = "audio/mp4", consent = "yes") =>
+      new Request("https://riway.example.invalid/api/assistant/voice", {
+        method: "POST",
+        body: bytes,
+        headers: {
+          origin: "https://riway.example.invalid",
+          "content-type": type,
+          "x-riway-voice-consent": consent,
+        },
+      });
+    expect((await voice(recording("audio/mp4", "no"))).status).toBe(400);
+    expect((await voice(recording("audio/webm"))).status).toBe(400);
+    expect(f.transcribe).not.toHaveBeenCalled();
+    expect(await (await voice(recording())).json()).toEqual({
+      text: "Synthetic transcript",
+    });
+    expect(f.transcribe.mock.calls[0][0]).toMatchObject({
+      name: "question.mp4",
+      type: "audio/mp4",
+    });
   });
   it("checks order ownership independently and never calls the AI provider for orders", async () => {
     const r = await POST(req({ mode: "order", orderId: id }));

@@ -1,5 +1,13 @@
 # Future API integration handoff
 
+## AI product assistant
+
+In **Staff → Content**, create a **page** with a unique `assistant-` slug, the correct market and content language, and the approved text. Keep passages under 1,800 characters and put applicable claims qualifications in the same passage. Use the existing compliance publication workflow and schedule. The assistant searches the enabled language first, then English. It displays approved passages and links to the current published reference. Archive or schedule the end of a source to remove it from search and citations.
+
+Apply the assistant source migration before enabling the hosted feature. Configure `AI_ASSISTANT_PROVIDER=openai`, `AI_ASSISTANT_MODEL`, the server-only `OPENAI_API_KEY`, and the approved `AI_PROVIDER_APPROVAL_REFERENCE`. Set `AI_DATA_SHARING_DISABLED=true` after confirming the provider account settings. Text requests send matched approved terms and candidate excerpts for source selection. The private order lookup and support form use website data. Confirm provider data controls and retention for the selected models separately. [OpenAI API data controls](https://developers.openai.com/api/docs/guides/your-data)
+
+To accept opt-in voice uploads, also configure `AI_TRANSCRIPTION_MODEL` and `AI_VOICE_ENABLED=true` after approving audio processing and retention. Check WebM and MP4 recording, permission refusal, transcript review, consent withdrawal and on-device voice playback with the supported physical devices. An already received recording is subject to the provider's retention controls. Disable voice with `AI_VOICE_ENABLED=false` or provider selection with `AI_ASSISTANT_PROVIDER=disabled` to roll back external calls. Owner order lookup and the support form remain available. [OpenAI transcription formats](https://developers.openai.com/api/docs/guides/speech-to-text)
+
 ## RIWAY membership and volume reconciliation
 
 The website can now review an existing member ID separately from a qualifying purchase. A customer in an enabled market requests verification at `/account/membership/verify` and receives a short-lived code. A market administrator or compliance reviewer records the code through the approved RIWAY identity process in `/admin/memberships/verify`. The database checks identity collisions and any existing website introduction against the confirmed RIWAY sponsor. The resulting identity evidence carries no member price or role entitlement.

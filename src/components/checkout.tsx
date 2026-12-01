@@ -1,10 +1,11 @@
 "use client";
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import Link from "@/components/localized-link";
 import { UiLinks, useUi } from "@/components/locale-provider";
 import type { UiKey } from "@/lib/ui-dictionaries";
 import { useStore } from "./store-provider";
-import { markets, type Market } from "@/lib/domain";
+import { markets, type addressSchema, type Market } from "@/lib/domain";
+import type { z } from "zod";
 import {
   commerceQuoteSchema,
   quoteFingerprint,
@@ -35,9 +36,13 @@ const addressFields = [
   { name: "postal_code", label: "checkoutPostal", autocomplete: "postal-code" },
 ] as const;
 
+type SavedAddress = z.infer<typeof addressSchema> & { id: string };
+
 export function Checkout({
   market,
   centres = [],
+  assistantHandoff = false,
+  savedAddresses = [],
   payment = {
     enabled: false,
     mode: "disabled",
@@ -47,6 +52,8 @@ export function Checkout({
 }: {
   market: Market;
   centres?: ServiceCentre[];
+  assistantHandoff?: boolean;
+  savedAddresses?: SavedAddress[];
   payment?: {
     enabled: boolean;
     mode: string;
@@ -77,7 +84,7 @@ export function Checkout({
   }>({ gateway: gateways[0] ?? "stripe", group: null, channel: null });
   const statusId = useId();
   const attempt = useRef({ payload: "", key: "" });
-  const { items } = useStore(),
+  const { items, ready } = useStore(),
     [message, setMessage] = useState<
       { key: UiKey } | { english: string } | null
     >(null),
@@ -86,6 +93,12 @@ export function Checkout({
   const [fulfilment, setFulfilment] = useState<CheckoutFulfilment>({
     method: "delivery",
   });
+  const [savedAddressId, setSavedAddressId] = useState(
+    savedAddresses.length === 1 ? savedAddresses[0].id : "",
+  );
+  const savedAddress = savedAddresses.find(
+    (address) => address.id === savedAddressId,
+  );
   const centre =
     fulfilment.method === "collection"
       ? centres.find((c) => c.id === fulfilment.centreId)
@@ -139,8 +152,16 @@ export function Checkout({
       if (sequence === quoteRequest.current) setBusy(false);
     }
   }
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
+  const startQuote = useEffectEvent(() => void review());
+  const startedQuote = useRef(false);
+  useEffect(() => {
+    if (!assistantHandoff || !ready || !items.length || startedQuote.current)
+      return;
+    startedQuote.current = true;
+    startQuote();
+  }, [assistantHandoff, ready, items.length]);
+
+  async function submit(form: HTMLFormElement) {
     if (enabled && !currentQuote) {
       await review();
       return;
@@ -161,7 +182,7 @@ export function Checkout({
       return;
     }
     setBusy(true);
-    const f = new FormData(e.currentTarget);
+    const f = new FormData(form);
     try {
       const address = Object.fromEntries(
         addressFields.map(({ name }) => [name, f.get(name)]),
@@ -232,7 +253,10 @@ export function Checkout({
     <form
       aria-describedby={statusId}
       aria-busy={busy}
-      onSubmit={submit}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!assistantHandoff) void submit(event.currentTarget);
+      }}
       className="two-column"
     >
       <TrackBeginCheckout
@@ -245,6 +269,22 @@ export function Checkout({
       />
       <div className="panel stack">
         <h2>{t("checkoutDeliveryDetails")}</h2>
+        {assistantHandoff && savedAddresses.length > 0 && (
+          <label>
+            Saved address
+            <select
+              value={savedAddress?.id ?? ""}
+              onChange={(event) => setSavedAddressId(event.target.value)}
+            >
+              <option value="">Enter new details</option>
+              {savedAddresses.map((address) => (
+                <option key={address.id} value={address.id}>
+                  {address.line1} · {address.city}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label>
           {t("checkoutReceive")}
           <select
@@ -321,8 +361,10 @@ export function Checkout({
               <label key={name} className={name === "line1" ? "full" : ""}>
                 {t(label)}
                 <input
+                  key={savedAddress?.id ?? "new"}
                   aria-describedby={message ? statusId : undefined}
                   name={name}
+                  defaultValue={savedAddress?.[name]}
                   required
                   autoComplete={autocomplete}
                   maxLength={name === "line1" ? 200 : 100}
@@ -388,33 +430,53 @@ export function Checkout({
           {t(enabled ? "checkoutReadyNotice" : "checkoutClosedNotice")}{" "}
           <span lang="en">No approved therapeutic claims.</span>
         </div>
-        <label className="checkbox">
-          <input name="terms" type="checkbox" required />
-          <span>
-            {enabled ? (
-              <UiLinks
-                id="checkoutConsent"
-                links={{
-                  terms: <Link href="/legal/terms">{t("checkoutTerms")}</Link>,
-                  conduct: (
-                    <Link href="/legal/conduct">{t("checkoutConduct")}</Link>
-                  ),
-                }}
-              />
-            ) : (
-              t("checkoutDraftConsent")
-            )}
-          </span>
-        </label>
-        <button className="button" disabled={busy || !items.length}>
-          {busy
-            ? t("checkoutChecking")
-            : !enabled
-              ? t("checkoutCheck")
-              : method.gateway === "xendit"
-                ? t("checkoutContinueXendit")
-                : t("checkoutContinueStripe")}
-        </button>
+        {(!assistantHandoff || enabled) && (
+          <label className="checkbox">
+            <input name="terms" type="checkbox" required />
+            <span>
+              {enabled ? (
+                <UiLinks
+                  id="checkoutConsent"
+                  links={{
+                    terms: (
+                      <Link href="/legal/terms">{t("checkoutTerms")}</Link>
+                    ),
+                    conduct: (
+                      <Link href="/legal/conduct">{t("checkoutConduct")}</Link>
+                    ),
+                  }}
+                />
+              ) : (
+                t("checkoutDraftConsent")
+              )}
+            </span>
+          </label>
+        )}
+        {(!assistantHandoff || enabled) && (
+          <button
+            className="button"
+            type={assistantHandoff ? "button" : "submit"}
+            disabled={
+              busy || !items.length || (assistantHandoff && !currentQuote)
+            }
+            onClick={
+              assistantHandoff
+                ? (event) => {
+                    const form = event.currentTarget.form;
+                    if (form?.reportValidity()) void submit(form);
+                  }
+                : undefined
+            }
+          >
+            {busy
+              ? t("checkoutChecking")
+              : !enabled
+                ? t("checkoutCheck")
+                : method.gateway === "xendit"
+                  ? t("checkoutContinueXendit")
+                  : t("checkoutContinueStripe")}
+          </button>
+        )}
         <p id={statusId} role="status">
           {message &&
             ("key" in message ? (

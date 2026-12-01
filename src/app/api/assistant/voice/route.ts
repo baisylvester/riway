@@ -1,9 +1,16 @@
 import { session } from "@/lib/data";
 import { sameOrigin, failure } from "@/lib/http";
+import { limitedBytes } from "@/lib/request-body";
+import {
+  assistantAudioFormats,
+  isAssistantAudioType,
+  isAssistantRateError,
+} from "@/lib/product-assistant";
 import {
   assistantConfiguration,
   transcribeAssistantAudio,
 } from "@/services/approved-content-assistant";
+
 export async function POST(request: Request) {
   if (!sameOrigin(request)) return failure("Invalid request origin.", 403);
   const { client, user } = await session();
@@ -12,46 +19,45 @@ export async function POST(request: Request) {
     return failure("Voice assistance is unavailable.", 503);
   if (request.headers.get("x-riway-voice-consent") !== "yes")
     return failure("Voice processing consent is required.", 400);
-  if (!request.headers.get("content-type")?.startsWith("audio/webm"))
-    return failure("WebM audio required.", 415);
-  const declared = Number(request.headers.get("content-length") || 0);
-  if (declared > 2000000) return failure("Recording is too large.", 413);
-  const reader = request.body?.getReader();
-  if (!reader) return failure("Recording required.");
-  const parts: Uint8Array[] = [];
-  let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.length;
-    if (total > 2000000) {
-      await reader.cancel();
-      return failure("Recording is too large.", 413);
-    }
-    parts.push(value);
+  const type =
+    request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() ??
+    "";
+  if (!isAssistantAudioType(type))
+    return failure("WebM or MP4 audio required.", 415);
+  let bytes;
+  try {
+    bytes = await limitedBytes(request, 2_000_000);
+  } catch {
+    return failure("The recording could not be read or is too large.", 413);
   }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const p of parts) {
-    bytes.set(p, offset);
-    offset += p.length;
-  }
-  if (
-    total < 4 ||
-    bytes[0] !== 0x1a ||
-    bytes[1] !== 0x45 ||
-    bytes[2] !== 0xdf ||
-    bytes[3] !== 0xa3
-  )
+  const webm = [0x1a, 0x45, 0xdf, 0xa3].every(
+    (byte, index) => bytes[index] === byte,
+  );
+  const mp4 =
+    bytes.length >= 16 &&
+    [0x66, 0x74, 0x79, 0x70].every((byte, index) => bytes[index + 4] === byte);
+  if (type === "audio/webm" ? !webm : !mp4)
     return failure("Invalid audio recording.");
-  const rate = await client.rpc("assistant_voice_rate");
-  if (rate.error)
-    return failure("Voice request limit reached. Please try later.", 429);
+  const rate = await client
+    .rpc("assistant_voice_rate")
+    .abortSignal(request.signal);
+  if (rate.error) {
+    return isAssistantRateError(rate.error)
+      ? failure("Voice request limit reached. Please try later.", 429)
+      : failure(
+          "Voice assistance is unavailable. Please type your question.",
+          503,
+        );
+  }
   try {
     return Response.json(
       {
         text: await transcribeAssistantAudio(
-          new File([bytes], "question.webm", { type: "audio/webm" }),
+          new File([bytes], `question.${assistantAudioFormats[type]}`, {
+            type,
+          }),
+          fetch,
+          request.signal,
         ),
       },
       { headers: { "Cache-Control": "private, no-store" } },

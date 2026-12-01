@@ -113,7 +113,13 @@ export function AddressForm() {
     </form>
   );
 }
-export function SupportForm({ market }: { market: Market }) {
+export function SupportForm({
+  market,
+  fromAssistant = false,
+}: {
+  market: Market;
+  fromAssistant?: boolean;
+}) {
   const statusId = useId();
   const [s, a, p] = useActionState(sendSupport, { message: "" });
   return (
@@ -125,12 +131,21 @@ export function SupportForm({ market }: { market: Market }) {
     >
       <h2>How can we help?</h2>
       <p className="small muted">Sign in to send and track a request.</p>
+      {fromAssistant && (
+        <p>
+          Describe your question for RIWAY support. Your assistant conversation
+          is kept out of this request unless you add it.
+        </p>
+      )}
       <input type="hidden" name="market" value={market} />
       <label>
         Subject
         <input
           aria-describedby={statusId}
           name="subject"
+          defaultValue={
+            fromAssistant ? "Product assistant follow-up" : undefined
+          }
           required
           minLength={5}
           maxLength={160}

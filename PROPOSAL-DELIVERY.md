@@ -1,10 +1,22 @@
 # RIWAY proposal implementation evidence
 
+## Assistant shopping and checkout · 1 December 2026
+
+The assistant resolves explicit shopping requests against the current market catalogue. It can add an exact item and quantity to the bag, then open checkout with the current quote and the buyer's saved address when available. The customer confirms the checkout details and explicitly selects payment. Browser coverage confirmed the assistant made no payment request or order before confirmation. A second browser test with a synthetic payment control confirmed that Enter in the delivery form left payment closed and the payment button sent the request only after terms acceptance.
+
+The production Webpack build, TypeScript check, 742 unit tests, 36 PostgreSQL suites across 63 migrations, 11 manual sandbox browser scenarios, and 12 voice browser scenarios passed locally. See [assistant sandbox instructions](MANUAL-SANDBOX.md#ai-assistant).
+
 ## Commerce and fulfillment sandbox · 1 December 2026
 
 Market-scoped staff can publish test policies for included checkout tax. The reviewed amount stays with the order if the policy changes or is withdrawn. Staff billing uses the original tax to validate test invoices and receipts. Operations staff can also record verified sandbox carrier dispatch and delivery on the buyer's order timeline.
 
 The production Webpack build, TypeScript check, 736 unit tests, 36 PostgreSQL suites across 62 migrations and eight browser scenarios passed locally. Browser coverage verified the checkout quote, staff billing, buyer order, private waybill and reconciled delivery with synthetic data. The [manual sandbox](MANUAL-SANDBOX.md#manual-feature-checklist) describes the workflow. The [proposal matrix](PROPOSAL-MATRIX.md) records the remaining provider and market requirements.
+
+## AI assistant — 1 December 2026
+
+The assistant uses approved content in the enabled site language, with an English fallback and a published reference link. The staff content studio can publish sources by language. Order status remains account-scoped. The support handoff opens with a blank message, and a voice transcript requires review before it can be used as a question.
+
+The disposable PostgreSQL run passed 62 migrations and 35 rollback suites. The production Webpack build, typecheck, 741 unit tests and seven focused browser scenarios passed. The browser cases cover publication and localized citation navigation, medical-question handoff, WebM/MP4 browser behavior, and withdrawal of voice consent. Real provider and device acceptance remains open. See [the local assistant sandbox](MANUAL-SANDBOX.md#ai-assistant) and [deployment and rollback settings](INTEGRATIONS.md#ai-product-assistant).
 
 ## Commerce integration — 30 November 2026
 

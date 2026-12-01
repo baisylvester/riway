@@ -9,22 +9,43 @@ import { xenditReadiness } from "@/lib/xendit-config";
 import { eligibleChannels } from "@/lib/xendit-channels";
 import { Ui } from "@/components/locale-provider";
 import { localizedTitle } from "@/lib/locale-server";
+import { addressSchema } from "@/lib/domain";
+import { z } from "zod";
+
+const savedAddress = addressSchema.extend({ id: z.uuid() });
+
 export const generateMetadata = () =>
   localizedTitle("Checkout review", "checkoutTitle");
-export default async function CheckoutPage() {
+export default async function CheckoutPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ from?: string | string[] }>;
+}) {
   const market = await currentMarket();
-  const { user } = await session();
-  const centresResult = await (
-    await db()
-  )
-    .from("service_centres")
-    .select(
-      "id,market,name,line1,city,postal_code,instructions,active,revision",
-    )
-    .eq("market", market)
-    .eq("active", true)
-    .order("name");
+  const { client, user } = await session();
+  const assistantHandoff = !!user && (await searchParams).from === "assistant";
+  const publicClient = await db();
+  const [centresResult, addressResult] = await Promise.all([
+    publicClient
+      .from("service_centres")
+      .select(
+        "id,market,name,line1,city,postal_code,instructions,active,revision",
+      )
+      .eq("market", market)
+      .eq("active", true)
+      .order("name"),
+    assistantHandoff && user
+      ? client
+          .from("addresses")
+          .select("id,full_name,phone,line1,city,postal_code,country")
+          .eq("user_id", user.id)
+          .eq("country", market)
+          .order("created_at", { ascending: false })
+          .limit(20)
+      : null,
+  ]);
   const centres = centreSchema.array().safeParse(centresResult.data);
+  const addresses = savedAddress.array().safeParse(addressResult?.data);
   const readiness = xenditReadiness();
   const stripe = stripeReadiness();
   let channels: ReturnType<typeof eligibleChannels> = [];
@@ -55,6 +76,8 @@ export default async function CheckoutPage() {
       {!user && authProvider() === "supabase" && <GuestCheckout />}
       <Checkout
         market={market}
+        assistantHandoff={assistantHandoff}
+        savedAddresses={addresses.success ? addresses.data : []}
         centres={centres.success ? centres.data : []}
         payment={{
           ...stripe,

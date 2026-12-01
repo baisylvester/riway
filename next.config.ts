@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 import { analyticsConfig, measurementCspOrigins } from "./src/lib/consent";
 import { nextRedirects } from "./src/lib/legacy-redirects";
+import { locales } from "./src/lib/locales";
 function configuredOrigin(value?: string) {
   if (!value) return "";
   const url = new URL(value);
@@ -27,14 +28,13 @@ const supabaseOrigin =
 // the scripts themselves still load only after the visitor consents.
 const measurement = measurementCspOrigins(analyticsConfig(process.env));
 // Guest verification reaches the loopback Auth fixture only in a manual test build.
+const fixturePort = process.env.RIWAY_SANDBOX_FIXTURE_PORT ?? "4682";
 const manualAuthOrigin =
   process.env.RIWAY_MANUAL_SANDBOX === "1" &&
   process.env.CLOUDFLARE_BUILD !== "1" &&
-  supabase &&
-  /^http:\/\/127\.0\.0\.1:\d{4,5}$/.test(supabase) &&
-  supabase ===
-    `http://127.0.0.1:${process.env.RIWAY_SANDBOX_FIXTURE_PORT ?? "4682"}`
-    ? ` ${supabase}`
+  /^\d{4,5}$/.test(fixturePort) &&
+  process.env.NEXT_PUBLIC_SUPABASE_URL === `http://127.0.0.1:${fixturePort}`
+    ? ` ${process.env.NEXT_PUBLIC_SUPABASE_URL}`
     : "";
 const policy = [
   "default-src 'self'",
@@ -83,7 +83,7 @@ const config: NextConfig = {
         ],
       },
       {
-        source: "/account/assistant",
+        source: `/:locale(${locales.join("|")})?/account/assistant`,
         headers: [
           {
             key: "Permissions-Policy",

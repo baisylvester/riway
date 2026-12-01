@@ -1,15 +1,38 @@
 "use client";
 import { useState, useRef, useEffect } from "react";
 import Link from "@/components/localized-link";
-import { assistantResponseSchema } from "@/lib/product-assistant";
+import {
+  assistantResponseSchema,
+  assistantVoiceText,
+} from "@/lib/product-assistant";
+import {
+  assistantCheckoutPath,
+  type AssistantShoppingAction,
+} from "@/lib/assistant-shopping";
+import { useLocale } from "./locale-provider";
 import type { z } from "zod";
 type Answer = z.infer<typeof assistantResponseSchema>;
-export function ProductAssistant({ voiceEnabled }: { voiceEnabled: boolean }) {
+export function ProductAssistant({
+  voiceEnabled,
+  shop,
+}: {
+  voiceEnabled: boolean;
+  shop?: (action: AssistantShoppingAction) => {
+    message: string;
+    viewBag?: boolean;
+  };
+}) {
+  const { locale } = useLocale();
   const [question, setQuestion] = useState("");
   const [orderId, setOrderId] = useState("");
   const [consent, setConsent] = useState(false);
   const [voiceConsent, setVoiceConsent] = useState(false);
-  const [answer, setAnswer] = useState<Answer | null>(null);
+  const [answer, setAnswer] = useState<{
+    data: Answer;
+    mode: "knowledge" | "order";
+    viewBag?: boolean;
+  } | null>(null);
+  const [voiceDraft, setVoiceDraft] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
@@ -21,6 +44,10 @@ export function ProductAssistant({ voiceEnabled }: { voiceEnabled: boolean }) {
   const voiceAllowed = useRef(false);
   const voiceSequence = useRef(0);
   const transcription = useRef<AbortController | null>(null);
+  const asking = useRef<{
+    controller: AbortController;
+    mode: "knowledge" | "order";
+  } | null>(null);
   function discardVoice() {
     voiceAllowed.current = false;
     voiceSequence.current++;
@@ -30,8 +57,21 @@ export function ProductAssistant({ voiceEnabled }: { voiceEnabled: boolean }) {
     stream.current?.getTracks().forEach((t) => t.stop());
   }
   function changeConsent(kind: "assistant" | "voice", checked: boolean) {
-    if (kind === "assistant") setConsent(checked);
-    else setVoiceConsent(checked);
+    if (kind === "assistant") {
+      setConsent(checked);
+      if (!checked) {
+        if (asking.current?.mode === "knowledge") {
+          asking.current.controller.abort();
+          asking.current = null;
+          setBusy(false);
+        }
+        setAnswer((current) =>
+          current?.mode === "knowledge" ? null : current,
+        );
+        window.speechSynthesis?.cancel();
+        setMessage("");
+      }
+    } else setVoiceConsent(checked);
     // Update before stopping the recorder: onstop can run before effects.
     const allowed =
       kind === "assistant" ? checked && voiceConsent : consent && checked;
@@ -40,17 +80,24 @@ export function ProductAssistant({ voiceEnabled }: { voiceEnabled: boolean }) {
       discardVoice();
       setRecording(false);
       setVoiceBusy(false);
+      setVoiceDraft("");
     }
   }
   useEffect(() => {
     disposed.current = false;
     return () => {
       disposed.current = true;
+      asking.current?.controller.abort();
       discardVoice();
       window.speechSynthesis?.cancel();
     };
   }, []);
   async function ask(mode: "knowledge" | "order") {
+    if (asking.current || (mode === "knowledge" && !consent)) return;
+    const controller = new AbortController();
+    asking.current = { controller, mode };
+    const current = () => !disposed.current && !controller.signal.aborted;
+    window.speechSynthesis?.cancel();
     setBusy(true);
     setMessage("");
     setAnswer(null);
@@ -60,25 +107,43 @@ export function ProductAssistant({ voiceEnabled }: { voiceEnabled: boolean }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
           mode === "knowledge"
-            ? { mode, question, consent }
+            ? { mode, question, consent, locale }
             : { mode, orderId },
         ),
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.any([
+          controller.signal,
+          AbortSignal.timeout(15000),
+        ]),
       });
       const data = await response.json();
+      if (!current()) return;
       if (!response.ok) {
         setMessage(data.error?.message ?? "The assistant is unavailable.");
         return;
       }
       const parsed = assistantResponseSchema.safeParse(data);
       if (!parsed.success) throw new Error();
-      setAnswer(parsed.data);
+      const shopping =
+        mode === "knowledge" && shop && parsed.data.shopping
+          ? shop(parsed.data.shopping)
+          : null;
+      setAnswer({
+        data: shopping
+          ? { ...parsed.data, message: shopping.message }
+          : parsed.data,
+        mode,
+        viewBag: shopping?.viewBag,
+      });
     } catch {
+      if (!current()) return;
       setMessage(
         "The assistant could not answer. Please try again or contact support.",
       );
     } finally {
-      setBusy(false);
+      if (asking.current?.controller === controller) {
+        asking.current = null;
+        if (!disposed.current) setBusy(false);
+      }
     }
   }
   async function startRecording() {
@@ -89,13 +154,16 @@ export function ProductAssistant({ voiceEnabled }: { voiceEnabled: boolean }) {
       voiceAllowed.current &&
       voiceSequence.current === sequence;
     setMessage("");
+    setVoiceDraft("");
     setVoiceBusy(true);
     try {
-      if (
-        !navigator.mediaDevices?.getUserMedia ||
-        typeof MediaRecorder === "undefined" ||
-        !MediaRecorder.isTypeSupported("audio/webm")
-      ) {
+      const mimeType =
+        typeof MediaRecorder === "undefined"
+          ? undefined
+          : ["audio/webm", "audio/mp4"].find((type) =>
+              MediaRecorder.isTypeSupported(type),
+            );
+      if (!navigator.mediaDevices?.getUserMedia || !mimeType) {
         setMessage(
           "Voice recording is unavailable in this browser. Please type your question.",
         );
@@ -109,7 +177,7 @@ export function ProductAssistant({ voiceEnabled }: { voiceEnabled: boolean }) {
         return;
       }
       stream.current = captured;
-      const r = new MediaRecorder(captured, { mimeType: "audio/webm" });
+      const r = new MediaRecorder(captured, { mimeType });
       recorder.current = r;
       const parts: BlobPart[] = [];
       r.ondataavailable = (e) => {
@@ -127,10 +195,10 @@ export function ProductAssistant({ voiceEnabled }: { voiceEnabled: boolean }) {
           const response = await fetch("/api/assistant/voice", {
             method: "POST",
             headers: {
-              "Content-Type": "audio/webm",
+              "Content-Type": mimeType,
               "X-Riway-Voice-Consent": "yes",
             },
-            body: new Blob(parts, { type: "audio/webm" }),
+            body: new Blob(parts, { type: mimeType }),
             signal: AbortSignal.any([
               controller.signal,
               AbortSignal.timeout(20000),
@@ -142,9 +210,9 @@ export function ProductAssistant({ voiceEnabled }: { voiceEnabled: boolean }) {
             throw new Error(
               data.error?.message ?? "Voice assistance unavailable.",
             );
-          setQuestion(data.text);
+          setVoiceDraft(assistantVoiceText.parse(data).text);
           setMessage(
-            "Review the transcription, then select Ask about products.",
+            "Review the transcription before using it as your question.",
           );
         } catch (error) {
           if (!current()) return;
@@ -176,22 +244,44 @@ export function ProductAssistant({ voiceEnabled }: { voiceEnabled: boolean }) {
     }
   }
   function speak() {
-    if (!answer || !window.speechSynthesis) return;
-    const voice = window.speechSynthesis
-      .getVoices()
-      .find((v) => v.localService && v.lang.startsWith("en"));
-    if (!voice) {
+    if (!answer) return;
+    const speechSynthesis = window.speechSynthesis;
+    if (!speechSynthesis || typeof SpeechSynthesisUtterance === "undefined") {
       setMessage(
-        "No on-device English voice is available. You can read the answer below.",
+        "On-device playback is unavailable. You can read the answer below.",
       );
       return;
     }
-    window.speechSynthesis.cancel();
-    const speech = new SpeechSynthesisUtterance(
-      [answer.message, ...answer.sources.map((s) => s.text)].join("\n"),
-    );
-    speech.voice = voice;
-    window.speechSynthesis.speak(speech);
+    const passages = [
+      { text: answer.data.message, locale: "en" },
+      ...answer.data.sources,
+    ];
+    const voices = speechSynthesis.getVoices();
+    const localVoices = passages.map((part) => {
+      const language = (part.locale ?? "en").split("-")[0].toLowerCase();
+      return voices.find((v) => {
+        const code = v.lang.split(/[-_]/)[0].toLowerCase();
+        return (
+          v.localService &&
+          (code === language || (language === "fil" && code === "tl"))
+        );
+      });
+    });
+    if (localVoices.some((voice) => !voice)) {
+      setMessage(
+        "An on-device voice for this answer is unavailable. You can read it below.",
+      );
+      return;
+    }
+    speechSynthesis.cancel();
+    passages.forEach((part, index) => {
+      const speech = new SpeechSynthesisUtterance(part.text);
+      speech.voice = localVoices[index] ?? null;
+      if (speech.voice) {
+        speech.lang = speech.voice.lang;
+        speechSynthesis.speak(speech);
+      }
+    });
   }
   return (
     <div className="stack">
@@ -210,6 +300,13 @@ export function ProductAssistant({ voiceEnabled }: { voiceEnabled: boolean }) {
         aria-busy={busy}
       >
         <h3>Ask about products</h3>
+        {shop && (
+          <p>
+            To shop, type “Add 2 of [product name]” or “Order [product name]”
+            using its name from the catalogue. You’ll confirm payment at
+            checkout.
+          </p>
+        )}
         <label>
           Question
           <textarea
@@ -275,6 +372,22 @@ export function ProductAssistant({ voiceEnabled }: { voiceEnabled: boolean }) {
           >
             {recording ? "Stop recording" : "Record question"}
           </button>
+          {voiceDraft && (
+            <>
+              <p className="content-body">{voiceDraft}</p>
+              <button
+                type="button"
+                className="button button-outline"
+                onClick={() => {
+                  setQuestion(voiceDraft);
+                  setVoiceDraft("");
+                  setMessage("You can edit the question before submitting it.");
+                }}
+              >
+                Use transcription
+              </button>
+            </>
+          )}
         </div>
       )}
       <form
@@ -312,11 +425,23 @@ export function ProductAssistant({ voiceEnabled }: { voiceEnabled: boolean }) {
       </p>
       {answer && (
         <section className="panel stack" aria-label="Assistant answer">
-          <p>{answer.message}</p>
-          {answer.sources.map((s) => (
+          <p>{answer.data.message}</p>
+          {answer.viewBag && (
+            <div className="admin-actions">
+              <Link className="button button-outline" href="/cart">
+                View bag
+              </Link>
+              <Link className="button" href={assistantCheckoutPath}>
+                Review checkout
+              </Link>
+            </div>
+          )}
+          {answer.data.sources.map((s) => (
             <article key={s.id}>
-              <h3>{s.title}</h3>
-              <p className="content-body">{s.text}</p>
+              <h3 lang={s.locale}>{s.title}</h3>
+              <p className="content-body" lang={s.locale}>
+                {s.text}
+              </p>
               <Link href={s.url}>Open source</Link>
             </article>
           ))}
@@ -333,7 +458,7 @@ export function ProductAssistant({ voiceEnabled }: { voiceEnabled: boolean }) {
           </div>
         </section>
       )}
-      <Link className="button button-outline" href="/support">
+      <Link className="button button-outline" href="/support?from=assistant">
         Talk to RIWAY support
       </Link>
       <Link href="/legal/privacy">Privacy notice</Link>

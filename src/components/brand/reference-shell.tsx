@@ -294,7 +294,7 @@ export function ReferenceShell({
             <small>05</small>
             <em>Events</em>
           </a>
-          <a href="/support">
+          <a href="/find-a-distributor">
             <small>06</small>Find a <em>distributor</em>
           </a>
           <div className="commerce-links">

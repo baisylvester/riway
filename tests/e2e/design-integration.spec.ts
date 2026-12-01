@@ -79,10 +79,19 @@ test("category, empty results, quantities and removal retain their behavior", as
 }) => {
   await page.goto("/shop?category=Skincare");
   await page.waitForLoadState("networkidle");
-  await expect(page.locator(".result-count")).toHaveText("1 collection");
+  await expect(page.getByRole("combobox", { name: "Collection" })).toHaveValue(
+    "Skincare",
+  );
   await expect(
     page.getByRole("heading", { name: "CONSCIENTIOUS", exact: true }),
   ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "PURTIER PLACENTA", exact: true }),
+  ).toHaveCount(0);
+  const filteredCount = await page.locator(".product-card").count();
+  await expect(page.locator(".result-count")).toHaveText(
+    `${filteredCount} collection${filteredCount === 1 ? "" : "s"}`,
+  );
   await page.goto("/shop?q=no-such-collection");
   await page.waitForLoadState("networkidle");
   await expect(
@@ -339,4 +348,17 @@ test("mobile menu closes, restores focus and survives route changes", async ({
       ).toBeVisible();
     }
   }
+
+  await page.goto("/");
+  await expect(page.locator(".reference-design .loader")).toHaveCount(0, {
+    timeout: 15000,
+  });
+  await menu.click();
+  const directory = dialog.getByRole("link", { name: /Find a distributor/i });
+  await expect(directory).toHaveAttribute("href", "/find-a-distributor");
+  await directory.click();
+  await expect(page).toHaveURL(/\/find-a-distributor$/);
+  await expect(
+    page.getByRole("heading", { name: "Connect with a verified distributor." }),
+  ).toBeVisible();
 });

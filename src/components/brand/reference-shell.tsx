@@ -307,9 +307,9 @@ export function ReferenceShell({
             <small>05</small>
             <em>{t("events")}</em>
           </LocalizedAnchor>
-          <LocalizedAnchor href="/support">
+          <LocalizedAnchor href="/find-a-distributor">
             <small>06</small>
-            <em>{t("support")}</em>
+            <em>{t("findDistributor")}</em>
           </LocalizedAnchor>
           <div className="commerce-links">
             <LocalizedAnchor href="/shop">{t("catalogue")}</LocalizedAnchor>

@@ -31,7 +31,8 @@ export async function POST(request: Request) {
   )
     return failure("Unauthorized", 401);
   // Reject incomplete setup before claiming jobs or consuming their retry budget.
-  if (notificationConfiguration(process.env).issues.length)
+  const configuration = notificationConfiguration(process.env);
+  if (configuration.issues.length)
     return failure("Notification delivery configuration is incomplete.", 503);
   const client = createClient(url, key, {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -209,14 +210,24 @@ export async function POST(request: Request) {
             continue;
           }
         }
-        const result = await provider.send({
-          to: [to],
-          idempotencyKey: `notification/${job.id}`,
-          ...content,
-          replyTo: process.env.RESEND_REPLY_TO || undefined,
+        const delivery = await client.rpc("prepare_notification_delivery", {
+          p_job: job.id,
+          p_lease: job.lease,
+          p_mode: configuration.status,
         });
-        outcome = "sent";
-        reference = result.providerMessageId;
+        if (delivery.error || !["ready", "suppressed"].includes(delivery.data))
+          throw new Error("Delivery mode or suppression check unavailable.");
+        if (delivery.data === "suppressed") outcome = "suppressed";
+        else {
+          const result = await provider.send({
+            to: [to],
+            idempotencyKey: `notification/${job.id}`,
+            ...content,
+            replyTo: process.env.RESEND_REPLY_TO || undefined,
+          });
+          outcome = "sent";
+          reference = result.providerMessageId;
+        }
       }
     } catch (error) {
       outcome =

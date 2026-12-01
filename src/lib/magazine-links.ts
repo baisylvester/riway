@@ -22,6 +22,7 @@ export const staffMagazineLink = z.object({
   approvalReference: z.string(),
   approvedAt: z.iso.datetime({ offset: true }),
   withdrawn: z.boolean(),
+  redirects30Days: z.number().int().nonnegative().optional(),
 });
 
 export function magazineLocation(code: unknown, target: unknown) {

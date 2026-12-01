@@ -48,6 +48,20 @@ begin
     raise exception 'FAIL: anonymous access to approvals'; end if;
 end $$;
 reset role;
+set local role service_role;
+do $$
+begin
+  if has_function_privilege('anon','public.resolve_and_count_magazine_link(text,text)','execute')
+    or has_function_privilege('authenticated','public.resolve_and_count_magazine_link(text,text)','execute') then
+    raise exception 'FAIL: browser can write attribution directly';
+  end if;
+  perform public.resolve_and_count_magazine_link('PH','riway-magazine');
+  perform public.resolve_and_count_magazine_link('PH','riway-magazine');
+  if public.resolve_and_count_magazine_link('SG','riway-magazine') is not null then
+    raise exception 'FAIL: attribution resolves a link in the wrong market';
+  end if;
+end $$;
+reset role;
 update public.product_offers set regulatory_approved=false
   where product_id=current_setting('magazine.product')::uuid and market='PH';
 set local role authenticated;
@@ -55,6 +69,9 @@ do $$
 begin
   if public.resolve_magazine_link('PH','riway-magazine') is not null then raise exception 'FAIL: link resolves after regulatory withdrawal'; end if;
   perform set_config('request.jwt.claims',jsonb_build_object('sub',current_setting('magazine.staff'),'role','authenticated','aal','aal2')::text,true);
+  if public.staff_magazine_links('PH')->0->>'redirects30Days' is distinct from '2' then
+    raise exception 'FAIL: aggregation includes fallback navigations or lost updates';
+  end if;
   perform public.withdraw_magazine_link(current_setting('magazine.id')::uuid,'PH');
 end $$;
 reset role;
@@ -64,6 +81,13 @@ set local role anon;
 do $$
 begin
   if public.resolve_magazine_link('PH','riway-magazine') is not null then raise exception 'FAIL: withdrawn route resumed'; end if;
+end $$;
+reset role;
+set local role service_role;
+do $$ begin
+  if public.resolve_and_count_magazine_link('PH','riway-magazine') is not null then
+    raise exception 'FAIL: attribution resolves a withdrawn link';
+  end if;
 end $$;
 reset role;
 rollback;

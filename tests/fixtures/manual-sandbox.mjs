@@ -7,6 +7,7 @@ const payNowConfiguration = "pmc_DisposablePayNow";
 const products = {
   standard: "84000000-0000-4000-8000-000000000001",
   membership: "84000000-0000-4000-8000-000000000005",
+  launch: "84000000-0000-4000-8000-000000000006",
 };
 const address = {
   full_name: "Synthetic buyer",
@@ -164,7 +165,24 @@ export async function createManualSandbox(
       aal: "aal1",
       page: "/account/orders",
     },
+    launchCustomer: {
+      id: users.launchCustomer,
+      name: "launchCustomer",
+      label: "Launch test customer",
+      aal: "aal1",
+      page: "/account/orders",
+    },
+    launchReviewer: {
+      id: users.launchReviewer,
+      name: "launchReviewer",
+      label: "Launch test reviewer with MFA",
+      aal: "aal2",
+      page: "/admin/orders",
+    },
   };
+  const isPhReviewer = (identity) =>
+    identity?.aal === "aal2" &&
+    [users.reviewer, users.launchReviewer].includes(identity.id);
   const {
     rows: [setup],
   } = await pg.transaction(async (tx) => {
@@ -190,7 +208,32 @@ export async function createManualSandbox(
       ],
     );
   });
-  const buyerIds = [users.manualBuyer, users.customer, users.guest];
+  const buyerIds = [
+    users.manualBuyer,
+    users.customer,
+    users.guest,
+    users.launchCustomer,
+  ];
+  await pg.query(
+    "insert into public.staff_roles(user_id,market,role) values($1,'PH','operations'),($1,'PH','compliance')",
+    [users.launchReviewer],
+  );
+  await pg.query(
+    "insert into public.sponsor_attributions(user_id,distributor_id) values($1,$2)",
+    [users.launchCustomer, users.distributor],
+  );
+  await pg.query(
+    "insert into public.products(id,slug,name,category,status) values($1,'synthetic-launch-product','Synthetic launch product','Skincare','published')",
+    [products.launch],
+  );
+  await pg.query(
+    "insert into public.product_offers(product_id,market,currency,retail_minor,regulatory_approved,approval_reference,max_quantity) values($1,'PH','PHP',500,true,'SYNTHETIC-LAUNCH-ONLY',5)",
+    [products.launch],
+  );
+  await pg.query(
+    "insert into public.inventory(product_id,market,on_hand) values($1,'PH',20)",
+    [products.launch],
+  );
   await pg.exec(`
     insert into public.content_entries(slug,kind,title,body,market,locale,status,approved_at) values
       ('assistant-synthetic-label-en','page','Synthetic packaging guide','The synthetic packaging guide describes where to find the label on a test carton.','PH','en','published',now()),
@@ -243,11 +286,7 @@ export async function createManualSandbox(
 
   async function simulateCourier(form, identity, action) {
     const order = form.get("courierOrder");
-    if (
-      identity?.id !== users.reviewer ||
-      identity.aal !== "aal2" ||
-      !/^[a-f0-9-]{36}$/.test(order ?? "")
-    )
+    if (!isPhReviewer(identity) || !/^[a-f0-9-]{36}$/.test(order ?? ""))
       throw new Error("Choose a paid delivery as the PH reviewer with MFA.");
     return pg.transaction(async (tx) => {
       if (action === "book") {
@@ -824,6 +863,25 @@ export async function createManualSandbox(
     });
   }
 
+  async function simulateEmail(identity, outcome) {
+    if (!isPhReviewer(identity))
+      throw new Error("Use the PH reviewer with MFA for email simulation.");
+    const message = randomUUID();
+    await pg.transaction(async (tx) => {
+      await tx.query(
+        `insert into private.notification_jobs(user_id,kind,reference,status,recipient,provider_message_id,email_delivery_mode,context)
+        values($1,'support_received',$2::uuid,'sent','synthetic-inbox@example.invalid',($2::uuid)::text,'test','{"market":"PH"}')`,
+        [users.customer, message],
+      );
+      await tx.exec("set local role service_role");
+      await tx.query(
+        "select public.record_resend_delivery('test',$1,$2,$3,now())",
+        [message, "msg_fixture_" + message, outcome],
+      );
+    });
+    return `Simulated test email outcome: ${outcome.replaceAll("_", " ")}.`;
+  }
+
   async function render(res, identity, message) {
     const { rows: schedules } = await pg.query(
       "select s.id,p.name from private.replenishment_schedules s join public.products p on p.id=s.product_id where s.user_id=$1 and s.state='active' order by p.name",
@@ -911,7 +969,7 @@ export async function createManualSandbox(
       <p id="guest-code">${guestCode && guestCode.expires > Date.now() && guestCode.attempts < 5 ? `Code: <strong>${guestCode.code}</strong>` : "No active code."}</p></section>
       <section><h2>Place a synthetic order</h2><p>First link the first-time buyer at <a href="${app}/d/QAFIXTURE">QAFIXTURE</a>. The app's checkout page can review the quote. Use this form to create the order without opening a gateway.</p>
       ${form(`<input type="hidden" name="requestKey" value="${randomUUID()}">
-      <label>Product <select name="product"><option value="membership">Synthetic membership package</option><option value="standard">Synthetic qualifying goods</option></select></label>
+      <label>Product <select name="product"><option value="membership">Synthetic membership package</option><option value="standard">Synthetic qualifying goods</option><option value="launch">Synthetic launch product</option></select></label>
       <label>Quantity <input type="number" name="quantity" min="1" max="5" value="1" required></label>
       <label>Fulfilment <select name="fulfilment"><option value="delivery">Delivery</option><option value="collection">Synthetic Manila centre</option></select></label>
       <label>Voucher <input name="voucher" maxlength="40"></label><br>
@@ -1013,6 +1071,18 @@ export async function createManualSandbox(
       ${form(button("refund:succeeded", "Settle approved refund") + button("refund:failed", "Fail approved refund"))}</section>
       <section><h2>Notification queue</h2><p>Check that the application queues a notice once. Delivery is disabled.</p>
       ${form(button("queue-replenishment-reminders", "Check for due renewal reminders"))}
+      ${
+        isPhReviewer(identity)
+          ? form(
+              button("email:delivered", "Simulate test email delivery") +
+                button("email:hard_bounce", "Simulate test email hard bounce"),
+            )
+          : ""
+      }
+      <p>${links([
+        ["Email delivery monitoring", "/admin/monitoring?market=PH"],
+        ["Approve and measure Magazine links", "/admin/magazine"],
+      ])}</p>
       ${table(["Kind", "Status", "Count"], mail)}</section>
       <section><h2>More workflows</h2><p>${links([
         ["Distributor", "/distributor"],
@@ -1142,6 +1212,11 @@ export async function createManualSandbox(
         message = await compensation(option);
       else if (kind === "refund" && ["succeeded", "failed"].includes(option))
         message = await refund(option);
+      else if (
+        kind === "email" &&
+        ["delivered", "hard_bounce"].includes(option)
+      )
+        message = await simulateEmail(identity, option);
       else throw new Error("Choose a sandbox action.");
     } catch (error) {
       message = error.message;

@@ -72,6 +72,12 @@ it("enforces consultation conflicts, privacy, lifecycle and library publication/
     await pg.exec(
       readFileSync(resolve(root, "tests/security/magazine_links.sql"), "utf8"),
     );
+    await pg.exec(
+      readFileSync(
+        resolve(root, "tests/security/messaging_delivery.sql"),
+        "utf8",
+      ),
+    );
   } finally {
     await pg.close();
   }

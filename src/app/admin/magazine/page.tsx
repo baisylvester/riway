@@ -88,6 +88,11 @@ export default async function MagazineLinks({
                   : link.productSlug || "Market shop"}
               </p>
               <p>Approval reference {link.approvalReference}</p>
+              {link.redirects30Days !== undefined && (
+                <p>
+                  Opted-in redirects in the past 30 days {link.redirects30Days}
+                </p>
+              )}
               {!link.withdrawn && (
                 <>
                   <a href={`/magazine/${link.code}`}>Open Magazine link</a>

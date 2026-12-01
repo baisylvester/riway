@@ -5,6 +5,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { resolve, dirname, extname, isAbsolute } from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
@@ -21,6 +22,7 @@ const online = process.argv.includes("--online")
   : null;
 const assistantOnly = process.argv.includes("--assistant");
 const manual = online || assistantOnly || process.argv.includes("--manual");
+const attributionKey = manual ? randomBytes(32).toString("hex") : "";
 const appPort =
   online?.appPort ??
   loopbackPort(
@@ -122,6 +124,8 @@ export const users = {
     manualSgStaff: "81000000-0000-4000-8000-000000000008",
     guest: "81000000-0000-4000-8000-000000000009",
     manualSgBuyer: "81000000-0000-4000-8000-000000000010",
+    launchCustomer: "81000000-0000-4000-8000-000000000011",
+    launchReviewer: "81000000-0000-4000-8000-000000000012",
   }),
 };
 await pg.exec(`insert into auth.users(id,email,email_confirmed_at)values ${Object.entries(
@@ -342,7 +346,17 @@ const server = createServer((req, res) => {
       const body = parts.length
         ? JSON.parse(Buffer.concat(parts).toString())
         : {};
-      const role = user ? "authenticated" : "anon";
+      // This fixture key grants only the server's consent-checked counter.
+      const attribution =
+        attributionKey &&
+        req.headers.authorization === "Bearer " + attributionKey &&
+        req.method === "POST" &&
+        url.pathname === "/rest/v1/rpc/resolve_and_count_magazine_link";
+      const role = attribution
+        ? "service_role"
+        : user
+          ? "authenticated"
+          : "anon";
       try {
         const result = await pg.transaction(async (tx) => {
           await tx.query("select set_config('request.jwt.claims',$1,true)", [
@@ -702,7 +716,7 @@ const childOptions = {
     PAYMENT_PROVIDERS: "disabled",
     RIWAY_INTEGRATION: "disabled",
     COMPENSATION_PROVIDER: "disabled",
-    SUPABASE_SERVICE_ROLE_KEY: "",
+    SUPABASE_SERVICE_ROLE_KEY: attributionKey,
     AUTH_PROVIDER: "supabase",
     AI_ASSISTANT_PROVIDER: manual ? "sandbox" : "disabled",
     EMAIL_PROVIDER: "disabled",
@@ -715,6 +729,7 @@ const childOptions = {
     COMPENSATION_WORKER_SECRET: "",
     NEXT_PUBLIC_GA4_MEASUREMENT_ID: "",
     NEXT_PUBLIC_META_PIXEL_ID: "",
+    NEXT_PUBLIC_MAGAZINE_ANALYTICS: manual ? "true" : "false",
     UI_TRANSLATION_APPROVAL_REFERENCE: "SYNTHETIC-BROWSER-ONLY",
     LEGACY_REDIRECTS_APPROVAL_REFERENCE: "SYNTHETIC-BROWSER-ONLY",
     UI_LOCALES_PH: "en,fil,ms,zh-CN",

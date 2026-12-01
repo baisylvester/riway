@@ -13,6 +13,17 @@ To run a second local copy, use a separate checkout and set `RIWAY_SANDBOX_APP_P
 
 The console is part of the test fixture and listens only on loopback. It uses synthetic users and an in-memory database running the repository migrations. Ordinary screens and staff forms run the app’s normal permission and database routines. The console creates orders and delivers simulated outcomes to those database routines because hosted auth and providers are disconnected. These controls send no external credentials, payments, or email. Local recordings are optional in the voice consent fixture.
 
+## First-order rehearsal
+
+Use **Launch test customer** for the buyer and **Launch test reviewer with MFA** for Philippine operations and compliance. The buyer starts with the sample sponsor `QAFIXTURE`. Use **Synthetic launch product**, a separate ₱5.00 sample SKU with its own stock. Use **Existing customer** to check that another buyer cannot open the launch customer's order or download its receipt.
+
+1. As the launch customer, add the launch product from **Shop** and review the ₱5.00 checkout quote. In the console select **Synthetic launch product**, accept the synthetic terms, and create a pending delivery order. Save its UUID and simulate payment.
+2. As the launch reviewer, open **Billing documents** with that UUID. Attach a sample receipt PDF for ₱5.00 with ₱0.00 tax and a synthetic finance reference. Confirm the buyer can download it.
+3. Open **Orders** as the launch reviewer and mark packing started. In **Courier sandbox** reserve the sample shipment, simulate **in transit**, and record dispatch on the staff order. Simulate **delivered** and record delivery. Check the buyer's delivery timeline.
+4. As the launch customer, request a return or refund from the order. As the launch reviewer, approve ₱5.00 on **Returns**, then use **Settle approved refund** in the console. Run this on a fresh fixture so that the sample refund is first in the queue. The order should show refunded.
+
+The identities, stock, receipts, courier and payment outcomes are disposable. Use the console buttons to switch identities. Email addresses use `example.invalid` and have no mailbox. Hosted acceptance uses RIWAY's approved provider sandbox accounts and fixtures.
+
 To test guest checkout, sign out and request a code at **Checkout review** using `guest@example.invalid`. Refresh the console in a second tab and read **Guest verification inbox**. Try an incorrect code, then enter the current six-digit code at checkout. It expires after five minutes or five unsuccessful attempts. Open the account to verify the guest identity. Signing in with this address again uses the same synthetic account.
 
 ## Temporary online testing
@@ -53,6 +64,12 @@ In **Assistant**, ask “Add one Synthetic qualifying goods to my bag” to add 
 Run `node tests/fixtures/browser-server.mjs --assistant` to start a separate assistant sandbox on ports 4474 and 4982. Open [the assistant sandbox console](http://127.0.0.1:4982/fixture/manual), sign in as **Existing customer**, and use **Assistant**. Ask *Tell me about packaging* and open the synthetic citation. In Filipino, ask *Saan makikita ang etiketa?* and verify the cited Filipino source. Use **Talk to RIWAY support** to see the follow-up form with a blank message. Product search in this fixture uses synthetic content and makes no external calls.
 
 The protected online sandbox also runs synthetic product search. Use **Voice consent component** on the console for the isolated browser harness. The automated tests simulate microphone permission, WebM/MP4 upload, transcript review, unsupported formats and withdrawal. Hosted audio and voice playback require separate acceptance.
+
+## Email and Magazine links
+
+As **PH reviewer with MFA**, simulate test delivery and a hard bounce in **Notification queue**, then open **Email delivery monitoring**. The **SG staff with MFA** account has a separate market view. These controls simulate provider outcomes without sending email.
+
+Open **Approve and measure Magazine links** as the PH reviewer, approve a synthetic link to the shop, and open it once with **Necessary only** selected. The aggregate stays at zero. Enable **Analytics** in **Cookie settings**, reopen the link, then revisit the staff page to see the count. Withdraw consent and confirm another redirect leaves the count unchanged.
 
 ## Manual feature checklist
 

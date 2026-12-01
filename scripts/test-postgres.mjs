@@ -146,8 +146,25 @@ try {
   const migrations = readdirSync("supabase/migrations")
     .filter((f) => f.endsWith(".sql"))
     .sort();
-  for (const file of migrations)
-    sql(readFileSync(join("supabase/migrations", file), "utf8"));
+  const baseline = "20261124150000_content_scheduling_and_public_media.sql";
+  const readMigration = (file) =>
+    readFileSync(join("supabase/migrations", file), "utf8");
+  assert.ok(migrations.includes(baseline), "Missing launch upgrade baseline");
+  const upgrade = migrations.filter((file) => file > baseline);
+  for (const file of migrations.filter((file) => file <= baseline))
+    sql(readMigration(file));
+  // Rehearse the observed hosted upgrade with synthetic orders already present.
+  // Roll back the exercise before loading the ordinary suites' database.
+  sql(
+    [
+      "begin;",
+      readFileSync("tests/security/launch_upgrade_seed.sql", "utf8"),
+      ...upgrade.map(readMigration),
+      readFileSync("tests/security/launch_upgrade_check.sql", "utf8"),
+      "rollback;",
+    ].join("\n"),
+  );
+  for (const file of upgrade) sql(readMigration(file));
   const securitySuites = [
     "rls.sql",
     "consultations_library.sql",
@@ -161,6 +178,7 @@ try {
     "returns_refunds.sql",
     "locale_content.sql",
     "magazine_links.sql",
+    "messaging_delivery.sql",
     "checkout.sql",
     "operations.sql",
     "operations_monitoring.sql",
@@ -1079,6 +1097,12 @@ try {
       {
         migrations: migrations.length,
         securitySuites: securitySuites.length,
+        launchUpgradeRehearsal: {
+          baseline: baseline.split("_")[0],
+          migrationsApplied: upgrade.length,
+          preservedPaidOrderAndPendingReservation: true,
+          settledLegacyAttemptExactlyOnce: true,
+        },
         encryptedBackupRestore: {
           authenticated: true,
           rejectsTampering: true,

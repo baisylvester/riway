@@ -222,12 +222,16 @@ test("sandbox tax and courier milestones are visible on the buyer order", async 
   await page
     .getByRole("textbox", { name: "New policy version" })
     .fill(taxVersion);
-  await page.getByLabel("Finance approval reference").fill("SYNTHETIC-BROWSER");
   await page
-    .getByLabel(/Product UUID and rate/)
+    .getByRole("textbox", { name: "Finance approval reference" })
+    .fill("SYNTHETIC-BROWSER");
+  await page
+    .getByRole("textbox", { name: /Product UUID and rate/ })
     .fill("84000000-0000-4000-8000-000000000001,1000");
   await page
-    .getByLabel("I verified these rates for an isolated checkout test.")
+    .getByRole("checkbox", {
+      name: "I verified these rates for an isolated checkout test.",
+    })
     .check();
   await page
     .getByRole("button", { name: "Publish sandbox tax policy" })

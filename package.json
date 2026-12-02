@@ -53,14 +53,13 @@
     "esbuild": "0.28.2",
     "jsonc-parser": "3.3.1",
     "prettier": "3.9.10",
-    "supabase": "2.81.3",
+    "supabase": "2.122.1",
     "tailwindcss": "4.3.3",
     "typescript": "7.0.2",
     "vitest": "5.0.5",
     "wrangler": "4.156.1"
   },
   "overrides": {
-    "tar": "8.0.2",
     "glob": "14.0.6",
     "minimatch": "11.0.8",
     "terser": "5.51.3",

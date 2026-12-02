@@ -28,7 +28,9 @@ In RIWAY volume sync, an enrolment's order volume stays on hold until the verifi
 
 `/admin/compensation/acknowledgements` lets market administrators and compliance staff reconcile confirmed RIWAY acceptance after an ambiguous delivery. The event must have a prior attempt and no active worker lease or hold. The external reference, currency and aggregate minor-unit total must match the frozen event. Exact repeats are safe and conflicting evidence is refused.
 
-For the provider phase, obtain the versioned RIWAY sandbox contracts for identity lookup, sponsor and placement, membership submission and status, and compensation submission, acknowledgement, reconciliation, reversal and partial adjustment. Confirm request idempotency, safe retry rules, authentication and the test identities with the RIWAY integration owner. The staff verification form and hold reasons are application interfaces. Compensation dispatch remains disabled until the RIWAY adapter is implemented and verified against its sandbox.
+The dispatcher treats a pending provider response as a retry. It requires an accepted reference to match the event's frozen external reference, market, currency, total, sponsor and customer member ID. Conflicting acceptance moves the event to staff review. A future adapter must derive these normalized facts from verified provider evidence or reconciliation.
+
+For the provider phase, obtain the versioned RIWAY sandbox contracts for identity lookup, sponsor and placement, membership submission and status, and compensation submission, acknowledgement, reconciliation, reversal and partial adjustment. Confirm request idempotency, safe retry rules, authentication and the test identities with the RIWAY integration owner. Compensation dispatch remains disabled until the RIWAY adapter is implemented and verified against its sandbox.
 
 ## Current proposal candidate — 25 November 2026
 

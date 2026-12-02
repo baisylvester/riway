@@ -46,6 +46,49 @@ if (!manual && process.env.RIWAY_DISPOSABLE_BROWSER !== "1")
   throw new Error(
     "Set RIWAY_DISPOSABLE_BROWSER=1 to start the isolated fixture.",
   );
+const fixtureSourceReader = {
+  name: "fixture-source-reader",
+  setup(builder) {
+    builder.onResolve({ filter: /^server-only$/ }, () => ({
+      path: "server-only",
+      namespace: "fixture-markers",
+    }));
+    builder.onLoad({ filter: /.*/, namespace: "fixture-markers" }, () => ({
+      contents: "",
+    }));
+    // Resolve/read with the same Node host as the fixture. The esbuild binary
+    // otherwise scans inaccessible parent directories on restricted Windows.
+    builder.onResolve({ filter: /.*/ }, (args) => {
+      let name = args.path;
+      if (name === "next/link")
+        name = resolve(root, "tests/fixtures/harness-link.tsx");
+      if (name.startsWith("@/")) name = resolve(root, "src", name.slice(2));
+      let path;
+      if (isAbsolute(name) || name.startsWith(".")) {
+        const base = isAbsolute(name)
+          ? name
+          : resolve(args.importer ? dirname(args.importer) : root, name);
+        path = [base, base + ".ts", base + ".tsx", base + ".js"].find(
+          (candidate) => existsSync(candidate),
+        );
+        if (!path) throw new Error("Fixture source not found: " + name);
+      } else
+        path = createRequire(
+          args.importer || resolve(root, "package.json"),
+        ).resolve(name);
+      return { path, namespace: "fixture-source" };
+    });
+    builder.onLoad({ filter: /.*/, namespace: "fixture-source" }, (args) => ({
+      contents: readFileSync(args.path, "utf8"),
+      loader:
+        extname(args.path) === ".tsx"
+          ? "tsx"
+          : extname(args.path) === ".ts"
+            ? "ts"
+            : "js",
+    }));
+  },
+};
 const assistantHarnesses = await build({
   absWorkingDir: root,
   entryPoints: ["assistant-voice", "assistant-checkout"].map((name) =>
@@ -59,49 +102,26 @@ const assistantHarnesses = await build({
   platform: "browser",
   format: "iife",
   define: { "process.env.NODE_ENV": '"production"' },
-  alias: { "next/link": resolve(root, "tests/fixtures/harness-link.tsx") },
-  // Resolve/read with the same Node host as the fixture. The esbuild binary
-  // otherwise scans inaccessible parent directories on restricted Windows.
-  plugins: [
-    {
-      name: "fixture-source-reader",
-      setup(builder) {
-        builder.onResolve({ filter: /.*/ }, (args) => {
-          let name = args.path;
-          if (name === "next/link")
-            name = resolve(root, "tests/fixtures/harness-link.tsx");
-          if (name.startsWith("@/")) name = resolve(root, "src", name.slice(2));
-          let path;
-          if (isAbsolute(name) || name.startsWith(".")) {
-            const base = isAbsolute(name)
-              ? name
-              : resolve(args.importer ? dirname(args.importer) : root, name);
-            path = [base, base + ".ts", base + ".tsx", base + ".js"].find(
-              (candidate) => existsSync(candidate),
-            );
-            if (!path) throw new Error("Fixture source not found: " + name);
-          } else
-            path = createRequire(
-              args.importer || resolve(root, "package.json"),
-            ).resolve(name);
-          return { path, namespace: "fixture-source" };
-        });
-        builder.onLoad(
-          { filter: /.*/, namespace: "fixture-source" },
-          (args) => ({
-            contents: readFileSync(args.path, "utf8"),
-            loader:
-              extname(args.path) === ".tsx"
-                ? "tsx"
-                : extname(args.path) === ".ts"
-                  ? "ts"
-                  : "js",
-          }),
-        );
-      },
-    },
-  ],
+  plugins: [fixtureSourceReader],
 });
+const compensationDispatcher = manual
+  ? await import(
+      "data:text/javascript;base64," +
+        Buffer.from(
+          (
+            await build({
+              absWorkingDir: root,
+              entryPoints: [resolve(root, "src/services/compensation.ts")],
+              bundle: true,
+              write: false,
+              platform: "node",
+              format: "esm",
+              plugins: [fixtureSourceReader],
+            })
+          ).outputFiles[0].contents,
+        ).toString("base64")
+    )
+  : null;
 const pg = new PGlite();
 await pg.exec(
   readFileSync(resolve(root, "tests/security/local-bootstrap.sql"), "utf8"),
@@ -231,6 +251,7 @@ const manualSandbox = manual
       appOrigin,
       fixtureOrigin,
       onlineOrigin: online?.origin,
+      compensationDispatcher,
     })
   : null;
 const tables = new Set([

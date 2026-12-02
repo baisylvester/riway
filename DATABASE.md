@@ -45,6 +45,8 @@ Only PH/SG/MY market identities, two verified public product names and informati
 
 ## Migration procedure
 
-Use `npx supabase migration new <name>`, inspect SQL, test against an isolated environment and review RLS before applying. Check remote migration history before pushing. Do not rerun initial migrations against the already configured project. The CLI is pinned to 2.81.3 because the latest release attempted an unsupported home-directory write; its vulnerable transitive tar dependency is overridden to a patched release. Audit currently reports zero vulnerabilities.
+Use `npx supabase migration new <name>`, inspect SQL, test against an isolated environment and review RLS before applying. Check remote migration history before pushing. Do not rerun initial migrations against the already configured project. The pinned Supabase CLI installs platform binaries from npm.
+
+For environments with a read-only home directory, set `SUPABASE_TELEMETRY_DISABLED=1` and `SUPABASE_NO_UPDATE_NOTIFIER=1` before running the CLI.
 
 Local `supabase/config.toml` is generated for local development, not an update to hosted auth settings. Docker-based local migration replay and backup restoration have not been run. Backups, 30-day retention, storage backup/export and recovery objectives need client/operator configuration and restore testing before launch.

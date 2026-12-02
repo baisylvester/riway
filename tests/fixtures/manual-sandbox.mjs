@@ -91,7 +91,7 @@ function activeIdentity(req, identities, cookie) {
 export async function createManualSandbox(
   pg,
   users,
-  { appOrigin, fixtureOrigin, onlineOrigin },
+  { appOrigin, fixtureOrigin, onlineOrigin, compensationDispatcher },
 ) {
   const app = onlineOrigin || appOrigin;
   const fixture = onlineOrigin || fixtureOrigin;
@@ -808,31 +808,77 @@ export async function createManualSandbox(
     });
   }
 
-  async function compensation(action) {
-    return pg.transaction(async (tx) => {
-      const {
-        rows: [{ claimed }],
-      } = await tx.query(
-        "select public.claim_compensation_events(1) as claimed",
+  async function compensation(identity, action) {
+    if (!isPhReviewer(identity))
+      throw new Error(
+        "Use the PH reviewer with MFA for compensation simulation.",
       );
-      const event = claimed[0];
+    const { deliverCompensationBatch, CompensationDeliveryError } =
+      compensationDispatcher;
+    return pg.transaction(async (tx) => {
+      await tx.exec("set local role service_role");
+      let event;
+      const rpc = async (name, args) => {
+        if (name === "claim_compensation_events") {
+          const {
+            rows: [{ data }],
+          } = await tx.query(
+            "select public.claim_compensation_events($1) as data",
+            [args.p_limit],
+          );
+          event = data[0];
+          return { data, error: null };
+        }
+        const {
+          rows: [{ data }],
+        } = await tx.query(
+          "select public.finish_compensation_event($1,$2,$3,$4,$5) as data",
+          [
+            args.p_id,
+            args.p_token,
+            args.p_result,
+            args.p_reference,
+            args.p_error,
+          ],
+        );
+        return { data, error: null };
+      };
+      const result = await deliverCompensationBatch(
+        rpc,
+        {
+          async submit({ externalReference, payload }) {
+            if (action === "retry")
+              throw new CompensationDeliveryError(true, "synthetic_timeout");
+            if (action === "rejected")
+              throw new CompensationDeliveryError(false, "synthetic_rejection");
+            if (action === "pending") return { status: "pending" };
+            return {
+              status: "acknowledged",
+              acknowledgementReference: `synthetic-ack-${externalReference}`,
+              externalReference,
+              market: payload.market,
+              currency: payload.currency,
+              totalMinor:
+                action === "mismatch"
+                  ? payload.totalMinor + 1
+                  : payload.totalMinor,
+              sponsorMemberId: payload.sponsorMemberId,
+              customerMemberId: payload.customerMemberId,
+            };
+          },
+        },
+        1,
+      );
       if (!event)
         return "No eligible compensation event. Check the membership and reversal holds.";
-      const {
-        rows: [{ accepted }],
-      } = await tx.query(
-        "select public.finish_compensation_event($1,$2,$3,$4,$5) as accepted",
-        [
-          event.id,
-          event.lease,
-          action,
-          action === "acknowledged" ? `synthetic-ack-${event.id}` : null,
-          action === "retry" ? "synthetic_timeout" : "synthetic_rejection",
-        ],
-      );
-      if (!accepted)
+      if (result.persistenceFailures)
         throw new Error("The compensation lease could not be completed.");
-      return `Simulated ${action} for ${event.eventType} ${event.id}. Check the outbox and staff dashboard.`;
+      const outcome = result.acknowledged
+        ? "acknowledged"
+        : result.retried
+          ? "retry"
+          : "rejected";
+      return `Simulated ${outcome} for ${event.eventType} ${event.id}. Check the outbox and staff dashboard.`;
     });
   }
 
@@ -961,7 +1007,7 @@ export async function createManualSandbox(
           ).rows
         : [];
     const { rows: outbox } = await pg.query(
-      `select order_id, event_type, status, attempts, last_error_code, ack_reference
+      `select order_id, id, event_type, status, attempts, last_error_code, ack_reference
       from private.compensation_volume_events order by created_at desc limit 15`,
     );
     const { rows: mail } = await pg.query(
@@ -1125,8 +1171,8 @@ export async function createManualSandbox(
         ["Sales reports", "/admin/reports"],
       ])}</p>
       <p>Each control processes the next eligible event. A reversal waits for the original volume acknowledgement.</p>
-      ${form(button("comp:acknowledged", "Acknowledge compensation") + button("comp:retry", "Simulate compensation timeout") + button("comp:rejected", "Reject compensation"))}
-      ${table(["Order", "Event", "Status", "Attempts", "Error", "Acknowledgement"], outbox)}
+      ${isPhReviewer(identity) ? form(button("comp:acknowledged", "Acknowledge compensation") + button("comp:pending", "Simulate pending compensation acknowledgement") + button("comp:mismatch", "Simulate mismatched compensation acknowledgement") + button("comp:retry", "Simulate compensation timeout") + button("comp:rejected", "Reject compensation")) : ""}
+      ${table(["Order", "Event ID", "Event", "Status", "Attempts", "Error", "Acknowledgement"], outbox)}
       ${form(button("refund:succeeded", "Settle approved refund") + button("refund:failed", "Fail approved refund"))}</section>
       <section><h2>Notification queue</h2><p>Check that the application queues a notice once. Delivery is disabled.</p>
       ${form(button("queue-replenishment-reminders", "Check for due renewal reminders"))}
@@ -1282,9 +1328,11 @@ export async function createManualSandbox(
         message = await payment(form, action);
       else if (
         kind === "comp" &&
-        ["acknowledged", "retry", "rejected"].includes(option)
+        ["acknowledged", "pending", "mismatch", "retry", "rejected"].includes(
+          option,
+        )
       )
-        message = await compensation(option);
+        message = await compensation(identity, option);
       else if (kind === "refund" && ["succeeded", "failed"].includes(option))
         message = await refund(option);
       else if (

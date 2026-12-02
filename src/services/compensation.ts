@@ -64,12 +64,31 @@ export class CompensationDeliveryError extends Error {
   }
 }
 
+const compensationAcknowledgementSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("pending") }),
+  z.object({
+    status: z.literal("acknowledged"),
+    acknowledgementReference: z
+      .string()
+      .trim()
+      .min(1)
+      .max(200)
+      .regex(/^[^\u0000-\u001f\u007f]+$/),
+    externalReference: claimedCompensationEventSchema.shape.externalReference,
+    market: compensationPayloadSchema.shape.market,
+    currency: compensationPayloadSchema.shape.currency,
+    totalMinor: compensationPayloadSchema.shape.totalMinor,
+    sponsorMemberId: compensationPayloadSchema.shape.sponsorMemberId,
+    customerMemberId: compensationPayloadSchema.shape.customerMemberId,
+  }),
+]);
+
 export interface CompensationVolumeAdapter {
-  /** Must be idempotent on externalReference and resolve only on RIWAY acknowledgement. */
+  /** Submit or reconcile idempotently on externalReference. Report acceptance only from authoritative provider evidence. */
   submit(input: {
     externalReference: string;
     payload: CompensationPayload;
-  }): Promise<{ acknowledgementReference: string }>;
+  }): Promise<z.infer<typeof compensationAcknowledgementSchema>>;
 }
 
 export function compensationAdapter(
@@ -125,16 +144,24 @@ export async function deliverCompensationBatch(
           externalReference: event.data.externalReference,
           payload: payload.data,
         });
-        const ackReference = z
-          .string()
-          .trim()
-          .min(1)
-          .max(200)
-          .safeParse(ack?.acknowledgementReference);
-        if (ackReference.success) {
+        const verified = compensationAcknowledgementSchema.safeParse(ack);
+        if (!verified.success) code = "missing_acknowledgement";
+        else if (verified.data.status === "pending")
+          code = "acknowledgement_pending";
+        else if (
+          verified.data.externalReference !== event.data.externalReference ||
+          verified.data.market !== payload.data.market ||
+          verified.data.currency !== payload.data.currency ||
+          verified.data.totalMinor !== payload.data.totalMinor ||
+          verified.data.sponsorMemberId !== payload.data.sponsorMemberId ||
+          verified.data.customerMemberId !== payload.data.customerMemberId
+        ) {
+          result = "rejected";
+          code = "acknowledgement_mismatch";
+        } else {
           result = "acknowledged";
-          reference = ackReference.data;
-        } else code = "missing_acknowledgement";
+          reference = verified.data.acknowledgementReference;
+        }
       } catch (error) {
         if (error instanceof CompensationDeliveryError) {
           result = error.retryable ? "retry" : "rejected";

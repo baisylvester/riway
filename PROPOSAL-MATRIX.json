@@ -323,7 +323,7 @@
     "id": "D03",
     "proposal_section": "5.3;5.9",
     "requirement": "Compensation order-volume queued delivery and acknowledgement",
-    "implementation_evidence": "Market-scoped outbox holds and retries, exact refund evidence, verified reconciliation of attempted deliveries and immutable external references. Recovery refuses active leases or mismatched facts.",
+    "implementation_evidence": "Market-scoped outbox holds and retries, exact refund evidence, and reconciliation of attempted deliveries. The dispatcher verifies acknowledgement facts against the frozen event. The disposable sandbox tests pending, mismatched and confirmed responses through the dispatcher.",
     "remaining_work_dependencies": "RIWAY submission, acknowledgement, reconciliation and adjustment contracts, scoped credentials and hosted acceptance.",
     "acceptance_criteria": "Sandbox duplicate/retry/reversal and RIWAY reconciliation match",
     "status": "partial",

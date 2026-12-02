@@ -822,6 +822,73 @@ test("staff reconcile RIWAY acceptance after an ambiguous compensation delivery"
   ).toHaveCount(0);
 });
 
+test("compensation dispatch distinguishes pending, conflicting and matching evidence", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    process.env.RIWAY_MANUAL_SANDBOX !== "1" ||
+      testInfo.project.name !== "chromium",
+  );
+  const signIn = async (name: string) => {
+    await page.goto(consoleUrl);
+    await page.getByRole("button", { name, exact: true }).click();
+  };
+  const status = page.getByRole("status");
+  await signIn("Launch test customer");
+  for (let i = 0; i < 3; i++) {
+    await page.goto(consoleUrl);
+    await page.locator('select[name="product"]').selectOption("launch");
+    await page
+      .getByRole("checkbox", { name: "Accept synthetic Terms of Sale" })
+      .check();
+    await page.getByRole("button", { name: "Create pending order" }).click();
+    await expect(status).toContainText("Created pending order");
+    const order = (await status.innerText()).match(
+      /order ([a-f0-9-]{36})/,
+    )?.[1];
+    expect(order).toBeTruthy();
+    await page.locator('select[name="order"]').selectOption(order!);
+    await page
+      .getByRole("button", { name: "Simulate payment", exact: true })
+      .click();
+    await expect(status).toContainText(`${order}: paid.`);
+  }
+  await signIn("Launch test reviewer with MFA");
+  await page.goto(consoleUrl);
+  for (const [button, outcome, state, detail] of [
+    [
+      "Simulate pending compensation acknowledgement",
+      "retry",
+      "pending",
+      "acknowledgement_pending",
+    ],
+    [
+      "Simulate mismatched compensation acknowledgement",
+      "rejected",
+      "failed",
+      "acknowledgement_mismatch",
+    ],
+    [
+      "Acknowledge compensation",
+      "acknowledged",
+      "acknowledged",
+      /synthetic-ack-riway-web:order:/,
+    ],
+  ] as const) {
+    await page.getByRole("button", { name: button, exact: true }).click();
+    await expect(status).toContainText(`Simulated ${outcome}`);
+    const id = (await status.innerText()).match(/ ([a-f0-9-]{36})\./)?.[1];
+    expect(id).toBeTruthy();
+    const event = page
+      .getByRole("row")
+      .filter({ has: page.getByRole("cell", { name: id!, exact: true }) });
+    await expect(
+      event.getByRole("cell", { name: state, exact: true }),
+    ).toBeVisible();
+    await expect(event.getByRole("cell", { name: detail })).toBeVisible();
+  }
+});
+
 test("existing RIWAY member review matches the owner code and verified sponsor", async ({
   page,
 }, testInfo) => {

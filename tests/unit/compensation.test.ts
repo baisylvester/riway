@@ -43,6 +43,16 @@ const event = (over: Record<string, unknown> = {}) => ({
   payload,
   ...over,
 });
+const acknowledgement = {
+  status: "acknowledged" as const,
+  acknowledgementReference: " ACK-1 ",
+  externalReference: `riway-web:order:${orderId}:paid`,
+  market: "PH" as const,
+  currency: "PHP" as const,
+  totalMinor: 300,
+  sponsorMemberId: "QA-SPONSOR",
+  customerMemberId: null,
+};
 
 function fakeRpc(events: unknown[], finish: unknown = true) {
   const calls: { name: string; args?: Record<string, unknown> }[] = [];
@@ -75,7 +85,7 @@ describe("compensation adapter factory", () => {
 describe("deliverCompensationBatch", () => {
   it("acknowledges only with a RIWAY acknowledgement reference and passes the idempotency reference", async () => {
     const { rpc, calls } = fakeRpc([event()]);
-    const submit = vi.fn(async () => ({ acknowledgementReference: " ACK-1 " }));
+    const submit = vi.fn(async () => acknowledgement);
     const result = await deliverCompensationBatch(rpc, { submit });
     expect(submit).toHaveBeenCalledWith({
       externalReference: `riway-web:order:${orderId}:paid`,
@@ -88,14 +98,15 @@ describe("deliverCompensationBatch", () => {
     });
   });
 
-  it("retries transient failures and missing acknowledgements", async () => {
-    const { rpc, calls } = fakeRpc([event(), event()]);
+  it("retries transient failures, missing facts and explicitly pending acknowledgements", async () => {
+    const { rpc, calls } = fakeRpc([event(), event(), event()]);
     const submit = vi
       .fn()
       .mockRejectedValueOnce(new CompensationDeliveryError(true, "timeout"))
-      .mockResolvedValueOnce({ acknowledgementReference: "" });
+      .mockResolvedValueOnce({ acknowledgementReference: "ACK-WITHOUT-FACTS" })
+      .mockResolvedValueOnce({ status: "pending" });
     const result = await deliverCompensationBatch(rpc, { submit });
-    expect(result).toMatchObject({ retried: 2, acknowledged: 0 });
+    expect(result).toMatchObject({ retried: 3, acknowledged: 0 });
     expect(calls[1].args).toMatchObject({
       p_result: "retry",
       p_error: "timeout",
@@ -104,7 +115,34 @@ describe("deliverCompensationBatch", () => {
       p_result: "retry",
       p_error: "missing_acknowledgement",
     });
+    expect(calls[3].args).toMatchObject({
+      p_result: "retry",
+      p_error: "acknowledgement_pending",
+      p_reference: null,
+    });
   });
+
+  it.each([
+    { externalReference: `riway-web:order:${orderId}:reversed` },
+    { market: "SG" as const },
+    { currency: "SGD" as const },
+    { totalMinor: 301 },
+    { sponsorMemberId: "QA-OTHER-SPONSOR" },
+    { customerMemberId: "QA-OTHER-CUSTOMER" },
+  ])(
+    "holds a conflicting provider acknowledgement for staff review (%j)",
+    async (mismatch) => {
+      const { rpc, calls } = fakeRpc([event()]);
+      const submit = async () => ({ ...acknowledgement, ...mismatch });
+      const result = await deliverCompensationBatch(rpc, { submit });
+      expect(result).toMatchObject({ acknowledged: 0, rejected: 1 });
+      expect(calls[1].args).toMatchObject({
+        p_result: "rejected",
+        p_error: "acknowledgement_mismatch",
+        p_reference: null,
+      });
+    },
+  );
 
   it("rejects permanent errors and sanitises codes; unknown errors retry", async () => {
     const { rpc, calls } = fakeRpc([event(), event()]);
@@ -150,7 +188,7 @@ describe("deliverCompensationBatch", () => {
   it("counts lost leases and throws when the queue is unavailable", async () => {
     const lost = fakeRpc([event()], false);
     const result = await deliverCompensationBatch(lost.rpc, {
-      submit: async () => ({ acknowledgementReference: "ACK" }),
+      submit: async () => acknowledgement,
     });
     expect(result.persistenceFailures).toBe(1);
     const broken = vi.fn(async () => ({

@@ -12,6 +12,7 @@ import {
 import { money, type Product } from "@/lib/domain";
 import { pageNumber } from "@/lib/pagination";
 import { orderStatusLabels } from "@/lib/fulfilment";
+import { courierIssueQueue, courierStatusLabels } from "@/lib/courier-test";
 import { OrderFulfilmentAdmin } from "@/components/order-fulfilment-admin";
 import { z } from "zod";
 import { scheduleLabels, scheduleState } from "@/lib/content-schedule";
@@ -300,12 +301,16 @@ export default async function AdminSection({
     );
   }
   if (section === "orders") {
-    const { data: rows, error } = await client
-      .from("orders")
-      .select("id,market,total_minor,currency,status,payment_status,created_at")
-      .order("created_at", { ascending: false })
-      .range((page - 1) * 30, page * 30 - 1);
+    const [{ data: rows, error }, openIssues] = await Promise.all([
+      client
+        .from("orders")
+        .select("id,market,total_minor,currency,status,payment_status,created_at")
+        .order("created_at", { ascending: false })
+        .range((page - 1) * 30, page * 30 - 1),
+      client.rpc("staff_courier_test_issues"),
+    ]);
     if (error) throw Error("Orders unavailable");
+    const issues = courierIssueQueue.safeParse(openIssues.data);
     return (
       <>
         <div className="admin-actions">
@@ -314,6 +319,33 @@ export default async function AdminSection({
             Export latest 1,000 orders
           </a>
         </div>
+        {issues.success && issues.data.length > 0 && (
+          <section className="panel stack" aria-labelledby="courier-issues">
+            <h2 id="courier-issues">Sandbox carrier issues awaiting review</h2>
+            <ul className="stack">
+              {issues.data.map((issue) => (
+                <li key={issue.orderId}>
+                  <Link href={`/admin/orders?order=${issue.orderId}`}>
+                    Order {issue.orderId.slice(0, 8).toUpperCase()}
+                  </Link>
+                  {" · "}
+                  {issue.market}
+                  {" · "}
+                  {courierStatusLabels[issue.status]}
+                  {" · "}
+                  <time dateTime={issue.occurredAt}>
+                    {new Date(issue.occurredAt)
+                      .toISOString()
+                      .slice(0, 16)
+                      .replace("T", " ")}{" "}
+                    UTC
+                  </time>
+                </li>
+              ))}
+            </ul>
+            {issues.data.length === 20 && <p>Showing the 20 oldest issues.</p>}
+          </section>
+        )}
         <div className="table-scroll">
           <table>
             <thead>

@@ -963,7 +963,7 @@ test("existing RIWAY member review matches the owner code and verified sponsor",
   ).toBeVisible();
 });
 
-test("sandbox tax and courier milestones are visible on the buyer order", async ({
+test("sandbox tax, carrier issue review and milestones are visible to the right roles", async ({
   page,
 }, testInfo) => {
   test.skip(
@@ -1058,6 +1058,24 @@ test("sandbox tax and courier milestones are visible on the buyer order", async 
     "Simulate delivery exception",
     "delivery_exception: recorded.",
   );
+  await page.goto("/admin/orders");
+  const queue = page.getByRole("region", {
+    name: "Sandbox carrier issues awaiting review",
+  });
+  await queue
+    .getByRole("link", { name: `Order ${order!.slice(0, 8).toUpperCase()}` })
+    .click();
+  await page
+    .getByLabel("Follow-up for this carrier update")
+    .selectOption("carrier_follow_up");
+  await page
+    .getByRole("button", { name: "Record carrier issue review" })
+    .click();
+  await expect(
+    page.getByText(/Carrier issue reviewed.*Follow up with the carrier/),
+  ).toBeVisible();
+  await page.goto("/admin/orders");
+  await expect(queue).toHaveCount(0);
   await page.goto(`/admin/orders?order=${order}`);
   await expect(
     page.getByRole("button", { name: "Record sandbox dispatch" }),
@@ -1077,6 +1095,10 @@ test("sandbox tax and courier milestones are visible on the buyer order", async 
       .filter({ visible: true }),
   ).toBeVisible();
   await expect(
+    page.getByRole("link", { name: "Get delivery help" }),
+  ).toHaveAttribute("href", "/support");
+  await expect(page.getByText(/Carrier issue reviewed/)).toHaveCount(0);
+  await expect(
     page.getByText(/Tracking reference NINJA/).filter({ visible: true }),
   ).toBeVisible();
   await expect(
@@ -1095,9 +1117,20 @@ test("sandbox tax and courier milestones are visible on the buyer order", async 
   await expect(
     page.getByRole("region", { name: "Delivery progress" }),
   ).toContainText("Being packed");
+  await expect(
+    page.getByText(
+      "Dispatch and delivery are on hold pending a new carrier update.",
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Mark as dispatched" }),
+  ).toHaveCount(0);
   await page.goto(consoleUrl);
   await carrierAction("Simulate carrier in transit", "in_transit: recorded.");
   await page.goto(orderPath);
+  await expect(page.getByText(/Dispatch and delivery are on hold/)).toHaveCount(
+    0,
+  );
   await page
     .getByRole("checkbox", {
       name: "I reviewed the carrier event for this test order.",

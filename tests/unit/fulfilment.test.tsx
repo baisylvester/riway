@@ -75,6 +75,32 @@ beforeEach(() => {
 });
 
 describe("fulfilment request rules", () => {
+  it("preserves an 80-character carrier reference and rejects longer input", () => {
+    const trackingNumber = "NINJA-" + "1".repeat(74);
+    const request = {
+      orderId,
+      status: "shipped",
+      method: "courier",
+      carrier: "Ninja Van sandbox",
+      trackingNumber,
+    };
+    expect(fulfilmentRequestSchema.parse(request).trackingNumber).toBe(
+      trackingNumber,
+    );
+    expect(
+      fulfilmentRequestSchema.safeParse({
+        ...request,
+        trackingNumber: trackingNumber + "1",
+      }).success,
+    ).toBe(false);
+    const order = orderFulfilmentSchema.parse(
+      fulfilment("shipped", [{ ...dispatched, trackingNumber }]),
+    );
+    expect(
+      renderToStaticMarkup(<FulfilmentTimeline fulfilment={order} />),
+    ).toContain(trackingNumber);
+  });
+
   it("mirrors the database dispatch requirements", () => {
     const base = { orderId, status: "shipped" as const };
     expect(fulfilmentRequestSchema.safeParse(base).success).toBe(false);

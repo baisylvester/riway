@@ -51,7 +51,7 @@ const optionalNote = z
   .nullable()
   .optional();
 
-const trackingNumber = /^[A-Za-z0-9][A-Za-z0-9 -]{2,62}[A-Za-z0-9]$/;
+const trackingNumber = /^[A-Za-z0-9][A-Za-z0-9 -]{2,78}[A-Za-z0-9]$/;
 
 export const fulfilmentRequestSchema = z
   .object({
@@ -59,7 +59,7 @@ export const fulfilmentRequestSchema = z
     status: z.enum(fulfilmentSteps),
     method: z.enum(["courier", "collection"]).nullable().optional(),
     carrier: optionalText(80),
-    trackingNumber: optionalText(64),
+    trackingNumber: optionalText(80),
     trackingUrl: optionalText(500),
     note: optionalNote,
   })
@@ -93,7 +93,7 @@ export const fulfilmentEventSchema = z.object({
   toStatus: z.enum(fulfilmentSteps),
   method: z.enum(["courier", "collection"]).nullable(),
   carrier: z.string().max(80).nullable(),
-  trackingNumber: z.string().max(64).nullable(),
+  trackingNumber: z.string().max(80).nullable(),
   trackingUrl: z
     .string()
     .max(500)

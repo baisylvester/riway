@@ -9,7 +9,7 @@ declare
   product uuid:=gen_random_uuid(); uncovered uuid:=gen_random_uuid();
   placed_order uuid; initial jsonb; reviewed jsonb; payment jsonb; shipment jsonb;
   version_one uuid; version_two uuid;
-  tracking text:='QA-TRACKING-123';
+  tracking text:='QA-TRACKING-'||repeat('1',68);
   items jsonb:=jsonb_build_array(jsonb_build_object('productId',product,'quantity',1));
   delivery jsonb:='{"method":"delivery"}';
   address jsonb:='{"full_name":"QA Customer","phone":"0000000000","line1":"QA fixture address","city":"Manila","postal_code":"1000","country":"PH"}';
@@ -18,6 +18,7 @@ declare
   finance_claims text:=jsonb_build_object('sub',finance,'role','authenticated','aal','aal2')::text;
   other_claims text:=jsonb_build_object('sub',other,'role','authenticated','aal','aal2')::text;
   request_key uuid:=gen_random_uuid();
+  issue_at timestamptz;
   dispatched_at timestamptz;
   delivered_at timestamptz;
 begin
@@ -122,12 +123,51 @@ begin
     '{"from":{"address":{"country":"PH"}},"to":{"address":{"country":"PH"}},"service_type":"Parcel","service_level":"Standard","parcel_job":{"is_pickup_required":false}}');
   perform public.bind_courier_test_shipment(placed_order,shipment->'payload'->>'requested_tracking_number',tracking);
   dispatched_at:=clock_timestamp()+interval '1 second';
+  issue_at:=dispatched_at-interval '500 milliseconds';
   delivered_at:=dispatched_at+interval '1 second';
   perform public.apply_courier_test_event(placed_order,tracking,'ready',dispatched_at-interval '1 second');
   set local role authenticated;
   perform set_config('request.jwt.claims',finance_claims,true);
   if public.apply_test_carrier_reconciliation(placed_order,'shipped',dispatched_at-interval '1 second')
     then raise exception 'Ready evidence could mark an order shipped'; end if;
+  reset role;
+  perform set_config('request.jwt.claims','{}',true);
+  perform public.apply_courier_test_event(placed_order,tracking,'delivery_exception',issue_at);
+  set local role authenticated;
+  perform set_config('request.jwt.claims',buyer_claims,true);
+  if public.staff_courier_test_issues()<>'[]'::jsonb
+    or public.courier_test_tracking(placed_order,false) ? 'issue'
+    then raise exception 'Buyer sees staff issue review data'; end if;
+  begin
+    perform public.review_courier_test_issue(placed_order,'delivery_exception',issue_at,'carrier_follow_up');
+    raise exception 'Buyer reviewed a carrier issue';
+  exception when insufficient_privilege then null; end;
+  perform set_config('request.jwt.claims',other_claims,true);
+  if public.staff_courier_test_issues()<>'[]'::jsonb then raise exception 'Carrier issue leaked across markets'; end if;
+  begin
+    perform public.review_courier_test_issue(placed_order,'delivery_exception',issue_at,'carrier_follow_up');
+    raise exception 'Out-of-market staff reviewed a carrier issue';
+  exception when insufficient_privilege then null; end;
+  perform set_config('request.jwt.claims',jsonb_set(finance_claims::jsonb,'{aal}','"aal1"')::text,true);
+  if public.staff_courier_test_issues()<>'[]'::jsonb then raise exception 'Carrier issue is visible without MFA'; end if;
+  perform set_config('request.jwt.claims',finance_claims,true);
+  if public.staff_courier_test_issues()->0->>'orderId' is distinct from placed_order::text
+    or public.courier_test_tracking(placed_order,true)->'issue'->>'status' is distinct from 'delivery_exception'
+    then raise exception 'Current carrier issue is missing from the staff queue'; end if;
+  if public.review_courier_test_issue(placed_order,'returning',issue_at,'carrier_follow_up')
+    or public.review_courier_test_issue(placed_order,'delivery_exception',dispatched_at,'carrier_follow_up')
+    then raise exception 'Mismatched event was accepted for review'; end if;
+  if not public.review_courier_test_issue(placed_order,'delivery_exception',issue_at,'carrier_follow_up')
+    or not public.review_courier_test_issue(placed_order,'delivery_exception',issue_at,'carrier_follow_up')
+    or public.review_courier_test_issue(placed_order,'delivery_exception',issue_at,'customer_follow_up')
+    then raise exception 'Carrier issue review did not preserve the initial decision'; end if;
+  if public.staff_courier_test_issues()<>'[]'::jsonb
+    or public.courier_test_tracking(placed_order,true)->'issue'->'review'->>'nextStep' is distinct from 'carrier_follow_up'
+    then raise exception 'Reviewed carrier issue state is incorrect'; end if;
+  begin
+    perform public.advance_order_fulfilment(placed_order,'shipped','courier','QA carrier',tracking);
+    raise exception 'A carrier issue allowed manual dispatch';
+  exception when sqlstate 'CR001' then null; end;
   reset role;
   perform set_config('request.jwt.claims','{}',true);
   perform public.apply_courier_test_event(placed_order,tracking,'in_transit',dispatched_at);
@@ -144,6 +184,9 @@ begin
     raise exception 'Out-of-market staff reconciled evidence';
   exception when insufficient_privilege then null; end;
   perform set_config('request.jwt.claims',finance_claims,true);
+  if public.review_courier_test_issue(placed_order,'delivery_exception',issue_at,'carrier_follow_up')
+    or public.courier_test_tracking(placed_order,true)->'issue'<>'null'::jsonb
+    then raise exception 'A superseded issue remained actionable'; end if;
   if public.apply_test_carrier_reconciliation(placed_order,'shipped',delivered_at)
     then raise exception 'A fabricated event timestamp was accepted'; end if;
   if public.courier_test_tracking(placed_order,true)->'reconciliation'->>'step' is distinct from 'shipped'
@@ -151,6 +194,20 @@ begin
     then raise exception 'Verified in-transit event was unavailable to operations'; end if;
   if not public.apply_test_carrier_reconciliation(placed_order,'shipped',dispatched_at)
     then raise exception 'Exact dispatch replay failed'; end if;
+  if not exists(select 1 from jsonb_array_elements(public.order_fulfilment(placed_order)->'events') e
+    where e->>'toStatus'='shipped' and e->>'trackingNumber'=tracking)
+    then raise exception 'The carrier reference did not survive reconciliation'; end if;
+  reset role;
+  perform set_config('request.jwt.claims','{}',true);
+  perform public.apply_courier_test_event(placed_order,tracking,'returning',delivered_at-interval '500 milliseconds');
+  set local role authenticated;
+  perform set_config('request.jwt.claims',finance_claims,true);
+  if public.staff_courier_test_issues()->0->>'status' is distinct from 'returning'
+    then raise exception 'A subsequent carrier issue did not reopen review'; end if;
+  begin
+    perform public.advance_order_fulfilment(placed_order,'delivered');
+    raise exception 'A returning parcel allowed manual delivery';
+  exception when sqlstate 'CR001' then null; end;
   reset role;
   perform set_config('request.jwt.claims','{}',true);
   perform public.apply_courier_test_event(placed_order,tracking,'delivered',delivered_at);
@@ -160,6 +217,8 @@ begin
     then raise exception 'Verified delivery was unavailable to operations'; end if;
   reset role;
   if (select o.status from public.orders o where o.id=placed_order) is distinct from 'delivered'
+    or (select count(*) from private.courier_test_issue_reviews r where r.order_id=placed_order)<>1
+    or (select count(*) from public.audit_logs where entity_id=placed_order::text and action='COURIER_TEST_ISSUE_REVIEWED:PH')<>1
     or (select count(*) from private.test_carrier_reconciliations r where r.order_id=placed_order)<>2
     or (select count(*) from private.notification_jobs n join private.test_carrier_reconciliations r
       on n.reference=r.order_event where r.order_id=placed_order and n.status='suppressed')<>2

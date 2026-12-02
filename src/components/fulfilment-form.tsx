@@ -65,8 +65,8 @@ export function FulfilmentForm({
                   <input
                     name="trackingNumber"
                     required
-                    maxLength={64}
-                    pattern="[A-Za-z0-9][A-Za-z0-9 \-]{2,62}[A-Za-z0-9]"
+                    maxLength={80}
+                    pattern="[A-Za-z0-9][A-Za-z0-9 \-]{2,78}[A-Za-z0-9]"
                   />
                 </label>
                 <label>

@@ -32,7 +32,7 @@ export function FulfilmentTimeline({
               <strong>{fulfilmentStepLabels[event.toStatus]}</strong>{" "}
               <small>{when(event.createdAt)} UTC</small>
               {event.method === "courier" && (
-                <p>
+                <p style={{ overflowWrap: "anywhere" }}>
                   {event.carrier} · Tracking {event.trackingNumber}
                   {event.trackingUrl && (
                     <>

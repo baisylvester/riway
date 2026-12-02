@@ -2,6 +2,7 @@ import Link from "@/components/localized-link";
 import { notFound } from "next/navigation";
 import { session } from "@/lib/data";
 import { asMarket, money } from "@/lib/domain";
+import { courierTrackingView } from "@/lib/courier-test";
 import { orderFulfilmentSchema, orderStatusLabels } from "@/lib/fulfilment";
 import { FulfilmentTimeline } from "./fulfilment-timeline";
 import { FulfilmentForm } from "./fulfilment-form";
@@ -10,7 +11,7 @@ import { orderCancellationSchema } from "@/lib/cancellation";
 import { fulfilmentSnapshotSchema } from "@/lib/checkout-fulfilment";
 import { BonusItems } from "./bonus-items";
 import { OrderReturns } from "./order-returns";
-import { CourierTestShipment } from "./courier-test-shipment";
+import { CourierTestShipmentPanel } from "./courier-test-shipment";
 
 type Address = Partial<
   Record<
@@ -37,8 +38,12 @@ export async function OrderFulfilmentAdmin({ orderId }: { orderId: string }) {
     .maybeSingle();
   if (error) throw Error("Order unavailable");
   if (!order) notFound();
-  const result = await client.rpc("order_fulfilment", { p_order: orderId });
+  const [result, tracking] = await Promise.all([
+    client.rpc("order_fulfilment", { p_order: orderId }),
+    client.rpc("courier_test_tracking", { p_order: orderId, p_staff: true }),
+  ]);
   const fulfilment = orderFulfilmentSchema.safeParse(result.data);
+  const courier = courierTrackingView.safeParse(tracking.data);
   const cancellation = ["awaiting_payment", "cancelled"].includes(order.status)
     ? orderCancellationSchema.safeParse(
         (await client.rpc("order_cancellation", { p_order: orderId })).data,
@@ -110,22 +115,34 @@ export async function OrderFulfilmentAdmin({ orderId }: { orderId: string }) {
           <Link href={`/admin/billing?order=${orderId}`}>
             Order billing documents
           </Link>
-          <CourierTestShipment
-            order={orderId}
-            market={asMarket(order.market)}
-            staff
-          />
+          {courier.success && (
+            <CourierTestShipmentPanel
+              order={orderId}
+              market={asMarket(order.market)}
+              state={courier.data}
+              staff
+            />
+          )}
           {cancellation?.success && cancellation.data.orderId === orderId && (
             <CancelOrderForm cancellation={cancellation.data} staff />
           )}
           {fulfilment.success ? (
             <>
               <FulfilmentTimeline fulfilment={fulfilment.data} />
-              {/* Keyed by status so the next step starts with a fresh form. */}
-              <FulfilmentForm
-                key={fulfilment.data.status}
-                fulfilment={fulfilment.data}
-              />
+              {courier.success &&
+              courier.data.issue &&
+              fulfilment.data.status !== "paid" ? (
+                <p className="notice">
+                  {courier.data.issue.status === "returned"
+                    ? "The carrier returned this parcel. Review the return before taking further action."
+                    : "Dispatch and delivery are on hold pending a new carrier update."}
+                </p>
+              ) : (
+                <FulfilmentForm
+                  key={fulfilment.data.status}
+                  fulfilment={fulfilment.data}
+                />
+              )}
             </>
           ) : (
             <p className="notice">

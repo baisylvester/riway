@@ -1,5 +1,11 @@
 # RIWAY proposal implementation evidence
 
+## Courier issue review · 2 December 2026
+
+Market administrators and operations staff with MFA can find current sandbox delivery exceptions, in-progress returns and returned parcels in Orders. A staff review records the selected follow-up against the exact carrier event and removes it from the review queue. A new exception opens a new review. Manual dispatch and delivery are blocked while the current carrier update shows an issue. A later verified in-transit or delivered update allows milestone reconciliation under the existing rules. Customers can see the carrier status and open delivery support. The order timeline now preserves the full carrier tracking reference.
+
+Contracted delivery rates, approved service centres, and hosted shipper and exception acceptance remain open.
+
 ## Messaging and connected apps · 1 December 2026
 
 The disposable CRM rehearsal connects an ordinary support request to a market-scoped staff handoff. The queue records the initiating staff action and uses a stable event ID, bounded retries, and one acknowledged outcome. The fixture simulates the receiver. The connector projection includes identifiers and market routing data.

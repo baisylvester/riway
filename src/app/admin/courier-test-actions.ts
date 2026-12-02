@@ -2,7 +2,11 @@
 
 import { z } from "zod";
 import { session, staffAccess } from "@/lib/data";
-import { staffCourierAccess } from "@/lib/courier-test";
+import {
+  courierIssueNextStep,
+  courierIssueStatus,
+  staffCourierAccess,
+} from "@/lib/courier-test";
 import { revalidatePath } from "@/lib/revalidation";
 import {
   bookNinjaVanTestShipment,
@@ -10,6 +14,42 @@ import {
 } from "@/services/ninjavan-test";
 
 type Result = { message: string; ok?: boolean };
+
+export async function reviewCourierTestIssue(
+  _: Result,
+  form: FormData,
+): Promise<Result> {
+  const access = await staffAccess();
+  if (!access.allowed || !access.mfa)
+    return { message: "Staff verification required." };
+  const input = z
+    .object({
+      order: z.uuid(),
+      status: courierIssueStatus,
+      occurredAt: z.iso.datetime({ offset: true }),
+      nextStep: courierIssueNextStep,
+    })
+    .safeParse(Object.fromEntries(form));
+  if (!input.success) return { message: "Choose a follow-up for this update." };
+
+  const { order, status, occurredAt, nextStep } = input.data;
+  const { client } = await session();
+  const result = await client.rpc("review_courier_test_issue", {
+    p_order: order,
+    p_status: status,
+    p_occurred_at: occurredAt,
+    p_next_step: nextStep,
+  });
+  if (result.error)
+    return { message: "The carrier review could not be saved." };
+  if (result.data !== true)
+    return {
+      message:
+        "This carrier update has changed or already been reviewed. Reload the order.",
+    };
+  revalidatePath("/admin/orders");
+  return { ok: true, message: "Carrier issue review saved." };
+}
 
 export async function reconcileCourierTestShipment(
   _: Result,

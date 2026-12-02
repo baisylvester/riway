@@ -10,6 +10,8 @@ import {
 export type FulfilmentActionResult = { message: string; ok?: boolean };
 
 function problem(code: string | undefined, message: string | undefined) {
+  if (code === "CR001")
+    return "The sandbox shipment has a carrier issue. Review its latest signed status before advancing fulfilment.";
   if (code === "42501")
     return "Market administrator or operations access with verified MFA is required.";
   if (["PGRST202", "42883", "42P01"].includes(code ?? ""))

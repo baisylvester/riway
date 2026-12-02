@@ -1,59 +1,80 @@
 import {
   manageCourierTestShipment,
   reconcileCourierTestShipment,
+  reviewCourierTestIssue,
 } from "@/app/admin/courier-test-actions";
+import Link from "@/components/localized-link";
 import { StaffActionForm } from "@/components/staff-action-form";
 import { session } from "@/lib/data";
 import type { Market } from "@/lib/domain";
-import { courierTrackingView } from "@/lib/courier-test";
+import {
+  courierIssueNextStepLabels,
+  courierIssueStatus,
+  courierStatusLabels,
+  courierTrackingView,
+  type CourierTrackingView,
+} from "@/lib/courier-test";
 import { ninjaVanTestAvailable } from "@/services/ninjavan-test";
-
-const labels = {
-  ready: "Ready for pickup",
-  in_transit: "In transit",
-  out_for_delivery: "Out for delivery",
-  delivery_exception: "Delivery needs attention",
-  returning: "Returning to sender",
-  returned: "Returned to sender",
-  cancelled: "Cancelled by carrier",
-  delivered: "Delivered",
-};
 
 export async function CourierTestShipment({
   order,
   market,
-  staff = false,
 }: {
   order: string;
   market: Market;
-  staff?: boolean;
 }) {
   const { client } = await session();
   const result = await client.rpc("courier_test_tracking", {
     p_order: order,
-    p_staff: staff,
+    p_staff: false,
   });
   const parsed = courierTrackingView.safeParse(result.data);
   if (!parsed.success) return null;
-  const state = parsed.data;
+  return (
+    <CourierTestShipmentPanel
+      order={order}
+      market={market}
+      state={parsed.data}
+    />
+  );
+}
+
+export function CourierTestShipmentPanel({
+  order,
+  market,
+  state,
+  staff = false,
+}: {
+  order: string;
+  market: Market;
+  state: CourierTrackingView;
+  staff?: boolean;
+}) {
   const canOperate = staff && ninjaVanTestAvailable(market);
   if (!state.exists && (!state.canBook || !canOperate)) return null;
   return (
     <section className="panel stack">
       <h3>Ninja Van sandbox shipment</h3>
-      {state.trackingId && <p>Tracking reference {state.trackingId}</p>}
+      {state.trackingId && (
+        <p style={{ overflowWrap: "anywhere" }}>
+          Tracking reference {state.trackingId}
+        </p>
+      )}
       {state.exists && (
         <p>
           {state.status
-            ? labels[state.status]
+            ? courierStatusLabels[state.status]
             : "Waiting for a verified courier status"}
         </p>
+      )}
+      {!staff && courierIssueStatus.safeParse(state.status).success && (
+        <Link href="/support">Get delivery help</Link>
       )}
       {state.events.length > 0 && (
         <ol className="stack">
           {state.events.map((x) => (
             <li key={x.occurredAt + x.status}>
-              {labels[x.status]} ·{" "}
+              {courierStatusLabels[x.status]} ·{" "}
               <time dateTime={x.occurredAt}>
                 {new Date(x.occurredAt)
                   .toISOString()
@@ -65,6 +86,42 @@ export async function CourierTestShipment({
           ))}
         </ol>
       )}
+      {staff &&
+        state.issue &&
+        (state.issue.review ? (
+          <p>
+            Carrier issue reviewed.{" "}
+            {courierIssueNextStepLabels[state.issue.review.nextStep]}.
+          </p>
+        ) : (
+          <StaffActionForm
+            action={reviewCourierTestIssue}
+            submit="Record carrier issue review"
+          >
+            <input name="order" type="hidden" value={order} />
+            <input name="status" type="hidden" value={state.issue.status} />
+            <input
+              name="occurredAt"
+              type="hidden"
+              value={state.issue.occurredAt}
+            />
+            <label>
+              Follow-up for this carrier update
+              <select name="nextStep" defaultValue="" required>
+                <option value="" disabled>
+                  Choose a follow-up
+                </option>
+                {Object.entries(courierIssueNextStepLabels).map(
+                  ([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ),
+                )}
+              </select>
+            </label>
+          </StaffActionForm>
+        ))}
       {staff && state.reconciliation && (
         <StaffActionForm
           action={reconcileCourierTestShipment}
